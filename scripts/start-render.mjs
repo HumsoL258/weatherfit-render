@@ -1,4 +1,9 @@
 const origin = process.env.PUBLIC_ORIGIN || process.env.RENDER_EXTERNAL_URL;
 if (!origin) throw new Error('Render did not provide a public HTTPS URL.');
 process.env.PUBLIC_ORIGIN = origin;
+if (!process.env.PUBLIC_ORIGIN_ALIASES &&
+    process.env.RENDER_EXTERNAL_URL === 'https://weatherfit-nym7.onrender.com') {
+  process.env.PUBLIC_ORIGIN_ALIASES =
+    'https://weatherfit.online,https://www.weatherfit.online,https://weatherfit-nym7.onrender.com';
+}
 await import('../server/standalone.mjs');

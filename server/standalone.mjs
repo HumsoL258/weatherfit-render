@@ -12,13 +12,18 @@ const data = resolve(process.env.WEATHERFIT_DATA || join(project, '.local-data',
 const port = Number(process.env.PORT || 4174);
 const address = process.env.BIND_ADDRESS || '127.0.0.1';
 const origin = new URL(process.env.PUBLIC_ORIGIN || `http://localhost:${port}`);
-const local = ['localhost', '127.0.0.1'].includes(origin.hostname);
-if (origin.href !== origin.origin + '/' ||
-    (origin.protocol !== 'https:' && !(local && origin.protocol === 'http:' && address === '127.0.0.1'))) {
-  throw new Error('Set PUBLIC_ORIGIN to the public HTTPS origin (HTTP is available on loopback only).');
-}
-if (/(^|\.)(chatgpt\.site|chatgpt\.com|openai\.com)$/i.test(origin.hostname)) {
-  throw new Error('Use the independent WeatherFit domain.');
+const aliases = (process.env.PUBLIC_ORIGIN_ALIASES || '').split(',').map(value => value.trim()).filter(Boolean);
+const origins = new Map();
+for (const allowed of [origin, ...aliases.map(value => new URL(value))]) {
+  const local = ['localhost', '127.0.0.1'].includes(allowed.hostname);
+  const loopback = allowed === origin && local && allowed.protocol === 'http:' && address === '127.0.0.1';
+  if (allowed.href !== allowed.origin + '/' || (allowed.protocol !== 'https:' && !loopback)) {
+    throw new Error('Use a public HTTPS origin (HTTP is available on loopback only).');
+  }
+  if (/(^|\.)(chatgpt\.site|chatgpt\.com|openai\.com)$/i.test(allowed.hostname)) {
+    throw new Error('Use the independent WeatherFit domain.');
+  }
+  if (!origins.has(allowed.host)) origins.set(allowed.host, allowed);
 }
 await mkdir(data, { recursive: true, mode: 0o700 });
 const env = {
@@ -78,11 +83,12 @@ for (const entry of await readdir(frontend, { recursive: true, withFileTypes: tr
 const app = createApp(assets);
 const server = http.createServer(async (req, res) => {
   try {
-    if (req.headers.host !== origin.host || !req.url?.startsWith('/') || req.url.startsWith('//') || req.url.includes('\\')) {
+    const requestOrigin = origins.get(req.headers.host);
+    if (!requestOrigin || !req.url?.startsWith('/') || req.url.startsWith('//') || req.url.includes('\\')) {
       res.writeHead(421).end();
       return;
     }
-    const url = new URL(origin.origin + req.url);
+    const url = new URL(requestOrigin.origin + req.url);
     const headers = new Headers();
     for (const [key, value] of Object.entries(req.headers)) {
       if (value !== undefined && !key.startsWith('oai-authenticated-')) headers.set(key, value);
@@ -93,7 +99,7 @@ const server = http.createServer(async (req, res) => {
     const response = await app.fetch(request, env);
     const outgoing = Object.fromEntries(response.headers);
     outgoing['X-Frame-Options'] = 'DENY';
-    if (origin.protocol === 'https:') outgoing['Strict-Transport-Security'] = 'max-age=31536000';
+    if (requestOrigin.protocol === 'https:') outgoing['Strict-Transport-Security'] = 'max-age=31536000';
     res.writeHead(response.status, outgoing);
     if (response.body) await pipeline(Readable.fromWeb(response.body), res);
     else res.end();
