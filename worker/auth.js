@@ -1,5 +1,7 @@
 const authCookieName='__Host-weatherfit_session';
+const guestCookieName='__Host-weatherfit_guest';
 const authSessionSeconds=7*24*60*60;
+const guestSessionSeconds=365*24*60*60;
 const authHeaders={'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'};
 
 class AccountError extends Error{
@@ -11,7 +13,11 @@ function authJSON(data,status=200,cookie){
 }
 
 function authCookie(token,seconds){
-  return `${authCookieName}=${token}; Path=/; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Lax`;
+  return sessionCookie(authCookieName,token,seconds);
+}
+
+function sessionCookie(name,token,seconds){
+  return `${name}=${token}; Path=/; Max-Age=${seconds}; HttpOnly; Secure; SameSite=Lax`;
 }
 
 function authToken(request){
@@ -30,6 +36,25 @@ export async function independentIdentity(request,db){
   const row=await db.prepare('SELECT user_id,method FROM auth_sessions WHERE token_hash=? AND expires_at>?')
     .bind(await authDigest(token),Date.now()).first();
   return row?{id:row.user_id,method:row.method,displayName:'衣境用户'}:null;
+}
+
+export async function guestIdentity(request,db){
+  const token=request.headers.get('Cookie')?.match(/(?:^|;\s*)__Host-weatherfit_guest=([a-f0-9]{64})(?:;|$)/)?.[1];
+  if(!token)return null;
+  const row=await db.prepare('SELECT user_id FROM guest_sessions WHERE token_hash=? AND expires_at>?')
+    .bind(await authDigest(token),Date.now()).first();
+  return row?{id:row.user_id,method:'guest',displayName:'衣境访客'}:null;
+}
+
+export async function startGuestSession(db){
+  const token=authHex(crypto.getRandomValues(new Uint8Array(32)));
+  const now=Date.now();
+  await db.batch([
+    db.prepare('DELETE FROM guest_sessions WHERE expires_at<=?').bind(now),
+    db.prepare('INSERT INTO guest_sessions (token_hash,user_id,expires_at) VALUES (?,?,?)')
+      .bind(await authDigest(token),'guest-'+crypto.randomUUID(),now+guestSessionSeconds*1000)
+  ]);
+  return authJSON({ok:true},201,sessionCookie(guestCookieName,token,guestSessionSeconds));
 }
 
 function authSettings(env){

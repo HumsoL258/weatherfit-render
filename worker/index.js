@@ -4,7 +4,7 @@ import {handleProducts} from './products.js';
 import {handleAI,deleteGarmentAI} from './ai.js';
 import {PlanningError,PLAN_DAYS,PLAN_SCENES,localWeatherTime,findWeatherCity,searchWeatherCities,loadWeatherSchedule,loadPackingSchedule,saveWeatherEvent,removeWeatherEvent,addScheduleForecast} from './planning.js';
 import {measurePurchase,planPacking,warmthForTemperature} from './wardrobe-insights.js';
-import {independentIdentity,handleAccount} from './auth.js';
+import {guestIdentity,independentIdentity,handleAccount,startGuestSession} from './auth.js';
 const CITY_LIST=[
   {id:'hangzhou',name:'杭州',latitude:30.2741,longitude:120.1551},
   {id:'shanghai',name:'上海',latitude:31.2304,longitude:121.4737},
@@ -121,9 +121,21 @@ export function createApp(assets={},fetcher=fetch){return {async fetch(request,e
     if(url.pathname.startsWith('/api/modeling/agent/')){if(!env.DB||!env.BUCKET)return json({error:'云端存储不可用。'},503);return await handleModelAgent(request,env,fetcher,getWeather);}
     if(!env.DB||!env.BUCKET)throw new HttpError(503,'云端存储正在配置，请稍后重试。','STORAGE_UNAVAILABLE');
     const legacyUser=env.AUTH_LEGACY_ENABLED==='0'?null:identity(request);
-    if(url.pathname.startsWith('/api/auth/'))return await handleAccount(request,env,{legacyUser,fetcher,bodyJSON});
-    const user=await independentIdentity(request,env.DB)||legacyUser;
-    if(!user)throw new HttpError(401,'请先登录，登录后衣橱会随账号同步。','AUTH_REQUIRED');
+    const guestMode=env.WEATHERFIT_GUEST_MODE==='1';
+    if(url.pathname.startsWith('/api/auth/')){
+      if(!guestMode)return await handleAccount(request,env,{legacyUser,fetcher,bodyJSON});
+      if(url.pathname==='/api/auth/status'&&request.method==='GET'){
+        return json({guestMode:true,channels:{email:false,phone:false},legacy:false,platformSignedIn:false});
+      }
+      if(url.pathname!=='/api/auth/guest')throw new HttpError(404,'衣境已启用免登录模式。');
+      if(request.method!=='POST')throw new HttpError(405,'请求方式无效。');
+      if(request.headers.get('Origin')!==url.origin)throw new HttpError(403,'请求来源不受信任。','INVALID_ORIGIN');
+      if(await independentIdentity(request,env.DB)||await guestIdentity(request,env.DB))return json({ok:true});
+      await limit(env.DB,'guest','new-session',300);
+      return await startGuestSession(env.DB);
+    }
+    const user=await independentIdentity(request,env.DB)||(guestMode?await guestIdentity(request,env.DB):legacyUser);
+    if(!user)throw new HttpError(401,guestMode?'请刷新页面，重新打开你的衣橱。':'请先登录，登录后衣橱会随账号同步。','AUTH_REQUIRED');
     if(!['GET','HEAD'].includes(request.method)){const origin=request.headers.get('Origin');if(!origin||origin!==url.origin)throw new HttpError(403,'请求来源不受信任。','INVALID_ORIGIN');await limit(env.DB,user.id,'write',80)}
     const db=env.DB;
     if(url.pathname==='/api/me'&&request.method==='GET'){

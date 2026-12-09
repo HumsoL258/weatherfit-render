@@ -30,11 +30,12 @@ const env = {
   DB: openDatabase(join(data, 'weatherfit.sqlite')),
   BUCKET: privateFiles(join(data, 'objects')),
   AUTH_LEGACY_ENABLED: '0',
+  WEATHERFIT_GUEST_MODE: process.env.WEATHERFIT_GUEST_MODE,
   AI_PROVIDER: 'local',
   LOCAL_GPU_AGENT_KEY: process.env.LOCAL_GPU_AGENT_KEY,
   LOCAL_GPU_OWNER_ID: process.env.LOCAL_GPU_OWNER_ID
 };
-if (process.env.AUTH_EMAIL_ENABLED === '1') {
+if (env.WEATHERFIT_GUEST_MODE !== '1' && process.env.AUTH_EMAIL_ENABLED === '1') {
   const { SMTP_URL, SMTP_FROM, AUTH_CODE_SECRET } = process.env;
   if (!SMTP_URL || !SMTP_FROM || !AUTH_CODE_SECRET || AUTH_CODE_SECRET.length < 32) {
     throw new Error('Email login requires SMTP_URL, SMTP_FROM and a random AUTH_CODE_SECRET of at least 32 characters.');

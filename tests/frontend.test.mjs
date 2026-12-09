@@ -7,7 +7,7 @@ function frontend(hash='#wardrobe'){
   const handlers={},elements=new Map();const element=key=>{if(!elements.has(key))elements.set(key,{innerHTML:'',textContent:'',classList:{add(){},remove(){}},addEventListener(){},close(){},showModal(){},focus(){},querySelector(){return null},contains(){return false}});return elements.get(key)};
   const document={body:{dataset:{}},querySelector:selector=>selector==='.profile'?null:element(selector),querySelectorAll:()=>[],getElementById:id=>element('#'+id),addEventListener(type,handler){(handlers[type]??=[]).push(handler)},visibilityState:'visible'};
   const context=vm.createContext({document,location:{hash,search:''},window:{addEventListener(){},scrollTo(){}},setInterval(){},setTimeout(){},clearTimeout(){},console,URL,URLSearchParams,Intl,Date,Headers,FormData,Blob,File,crypto});
-  for(const file of ['icons.js','app.js','model-preview.js','weather-plan.js','ai.js','products.js','wardrobe-insights.js','modeling.js','fit.js'])vm.runInContext(readFileSync(new URL('../frontend/'+file,import.meta.url),'utf8'),context,{filename:file});
+  for(const file of ['icons.js','app.js','auth.js','model-preview.js','weather-plan.js','ai.js','products.js','wardrobe-insights.js','modeling.js','fit.js'])vm.runInContext(readFileSync(new URL('../frontend/'+file,import.meta.url),'utf8'),context,{filename:file});
   return {context,handlers,elements,eval:source=>vm.runInContext(source,context)};
 }
 test('deep link boot waits until all deferred frontend modules have loaded',()=>{const page=frontend();assert.equal(page.handlers.DOMContentLoaded.length,1);assert.equal(page.eval('state.loading'),true);assert.equal(page.eval('typeof aiStylist'),'function')});

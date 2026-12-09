@@ -79,3 +79,40 @@ test('independent email OTP is single-use and preserves a private wardrobe acros
   assert.equal((await call('/api/me', { cookie })).status, 401);
   env.DB.close();
 });
+
+test('guest mode replaces login with isolated browser sessions', async (t) => {
+  const db = openDatabase(':memory:');
+  t.after(() => db.close());
+  const env = { DB: db, BUCKET: privateFiles('unused'), WEATHERFIT_GUEST_MODE: '1', AUTH_LEGACY_ENABLED: '0' };
+  const app = createApp();
+  function call(path, { cookie, ...options } = {}) {
+    const req = request(path, { user: null, ...options });
+    if (cookie) req.headers.set('Cookie', cookie);
+    return app.fetch(req, env);
+  }
+  const guestPath = '/api/auth/guest';
+  assert.equal((await (await call('/api/auth/status')).json()).guestMode, true);
+  assert.equal((await call('/api/auth/start', { method: 'POST' })).status, 404);
+  assert.equal((await call(guestPath, { method: 'POST', origin: 'https://other.test' })).status, 403);
+  assert.equal((await call('/api/me', { cookie: '__Host-weatherfit_guest=' + 'a'.repeat(64) })).status, 401);
+  async function openGuest() {
+    const response = await call(guestPath, { method: 'POST' });
+    assert.equal(response.status, 201);
+    const setCookie = response.headers.get('Set-Cookie');
+    assert.match(setCookie, /^__Host-weatherfit_guest=[a-f0-9]{64}; Path=\/; Max-Age=\d+; HttpOnly; Secure; SameSite=Lax$/);
+    return setCookie.split(';')[0];
+  }
+  const alice = await openGuest();
+  const bob = await openGuest();
+  const me = async cookie => (await (await call('/api/me', { cookie })).json()).user;
+  const aliceId = (await me(alice)).id;
+  assert.notEqual(aliceId, (await me(bob)).id);
+  const repeated = await call(guestPath, { method: 'POST', cookie: alice });
+  assert.equal(repeated.status, 200);
+  assert.equal(repeated.headers.get('Set-Cookie'), null);
+  assert.equal((await call('/api/profile', { method: 'POST', cookie: alice,
+    json: { displayName: '访客甲', city: 'hangzhou', style: '简约自然' } })).status, 200);
+  assert.equal((await me(alice)).displayName, '访客甲');
+  assert.equal((await me(bob)).created, false);
+  assert.equal((await me(alice)).id, aliceId);
+});

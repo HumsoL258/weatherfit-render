@@ -1,6 +1,6 @@
 'use strict';
 
-const account={channels:{email:false,phone:false},legacy:false,platformSignedIn:false,channel:'email'};
+const account={channels:{email:false,phone:false},legacy:false,platformSignedIn:false,guestMode:false,channel:'email'};
 const accountLabels={email:'邮箱',phone:'手机号'};
 
 async function loadAccountStatus(){
@@ -45,6 +45,7 @@ function accountLoginPage(){
 }
 
 function accountProfileControls(user){
+  if(account.guestMode)return '';
   const link=account.channels.email||account.channels.phone;
   return `<div class="account-profile-controls">${link?`<button class="button secondary" type="button"
     data-account-action="link">绑定邮箱或手机号</button>`:''}
