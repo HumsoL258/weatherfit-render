@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#f7f8f5">
+  <title>注册衣境 · WeatherFit</title>
+  <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="register-demo.css">
+  <script src="register-demo.js" defer></script>
+</head>
+<body>
+  <main class="registration">
+    <header class="brand">
+      <img src="assets/favicon.svg" alt="" width="38" height="38">
+      <span>衣境 WeatherFit</span>
+    </header>
+    <section class="registration-panel" aria-labelledby="registration-title">
+      <form id="registration-form">
+        <h1 id="registration-title">注册衣境</h1>
+        <p class="description">选择一种方式，用示例资料体验注册。</p>
+        <div class="registration-methods" role="group" aria-label="注册方式">
+          <button type="button" data-method="email" aria-pressed="true">邮箱注册</button>
+          <button type="button" data-method="phone" aria-pressed="false">手机短信注册</button>
+        </div>
+        <label id="registration-label" for="registration-contact">示例邮箱</label>
+        <input id="registration-contact" type="text" value="demo@example.com" readonly autocomplete="off">
+        <button class="primary" type="submit">完成演示注册</button>
+      </form>
+      <div id="registration-complete" hidden>
+        <h2 tabindex="-1" id="registration-result">注册演示完成</h2>
+        <p id="registration-summary" class="description"></p>
+        <button class="primary" type="button" id="registration-restart">返回选择</button>
+      </div>
+    </section>
+  </main>
+</body>
+</html>

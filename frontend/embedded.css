@@ -1,0 +1,129 @@
+body[data-session="signed-out"] .sidebar,
+body[data-session="signed-out"] .topbar,
+body[data-session="signed-out"] .page-footer,
+body[data-platform="android"] .sidebar,
+body[data-platform="android"] .topbar,
+body[data-platform="android"] .page-footer {
+  display: none;
+}
+
+body[data-session="signed-out"] .workspace,
+body[data-platform="android"] .workspace {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+}
+
+body[data-session="signed-out"] #main {
+  max-width: 568px;
+  margin-inline: auto;
+  padding: clamp(36px, 10vh, 96px) clamp(16px, 5vw, 24px) 28px;
+}
+
+body[data-session="signed-out"] .account-login-panel {
+  margin-inline: 0;
+  padding: clamp(18px, 4vw, 30px);
+}
+
+.account-login-panel :is(input, button):focus-visible {
+  outline: 2px solid var(--pine);
+  outline-offset: 3px;
+}
+
+.account-login-panel :is(input, button) { min-height: 44px; }
+
+body[data-platform="android"] #main {
+  max-width: 1040px;
+  margin-inline: auto;
+  padding: clamp(16px, 3vw, 32px);
+}
+
+body[data-platform="android"][data-tool="schedule"][data-route="today"] #main > :is(.page-heading, .weather-panel) {
+  display: none;
+}
+
+@media (prefers-color-scheme: dark) {
+  body[data-platform="android"], body[data-session="signed-out"] {
+    color-scheme: dark;
+    --ground: #141916;
+    --ink: #e5ece5;
+    --muted: #bbc9be;
+    --line: #526358;
+    --pine: #add6c4;
+    --mint: #243e34;
+    --white: #202822;
+    background: var(--ground);
+    color: var(--ink);
+  }
+
+  :is(body[data-platform="android"], body[data-session="signed-out"]) :is(
+    .panel, .input, dialog, .button.secondary, select, textarea,
+    .account-methods button[aria-pressed="true"]
+  ) {
+    background-color: var(--white);
+    color: var(--ink);
+    border-color: var(--line);
+  }
+
+  :is(body[data-platform="android"], body[data-session="signed-out"]) .button.primary {
+    background-color: var(--pine);
+    color: #152a21;
+  }
+
+  :is(body[data-platform="android"], body[data-session="signed-out"]) :is(.field-help, .muted, .page-heading p) {
+    color: var(--muted);
+  }
+
+  :is(body[data-platform="android"], body[data-session="signed-out"]) :is(.notice, .empty) {
+    background-color: var(--mint);
+    color: var(--ink);
+  }
+
+  :is(body[data-platform="android"], body[data-session="signed-out"]) :is(.error, .danger) { color: #ffb4ab; }
+
+  body[data-platform="android"] :is(
+    .ai-photo-upload, .ai-history-item, .ai-garment-choice, .ai-today-link,
+    .modeling-photo, .modeling-source-preview, .modeling-job:hover,
+    .weather-plan-days button[aria-pressed="true"]
+  ) {
+    background-color: var(--mint);
+    border-color: var(--line);
+    color: var(--ink);
+  }
+
+  body[data-platform="android"] .ai-garment-choice:has(input:checked) {
+    border-color: var(--pine);
+  }
+
+  body[data-platform="android"] .modeling-view model-viewer {
+    background: var(--ground);
+    --poster-color: var(--ground);
+  }
+
+  body[data-platform="android"] .fit-steps button[aria-pressed="true"] {
+    color: var(--white);
+  }
+}
+body[data-offline] .sidebar,
+body[data-offline] .topbar,
+body[data-offline] .page-footer { display: none; }
+body[data-offline] .workspace { margin: 0; padding: 0; }
+body[data-offline] main { max-width: 920px; }
+
+.offline-notice {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.offline-notice p { margin: 4px 0 0; }
+.offline-tabs { display: flex; gap: 12px; margin-block: 16px 26px; }
+.offline-tabs a { padding: 10px 14px; border-radius: 7px; color: var(--pine); }
+.offline-tabs a[aria-current="page"] { background: var(--mint); font-weight: 650; }
+.offline-weather { padding: 22px; }
+.offline-weather p { margin-block: 10px 0; }
+.upload-progress { margin-block: 12px; }
+.upload-progress progress { width: 100%; accent-color: var(--pine); }
+.upload-progress p { margin: 6px 0 0; }

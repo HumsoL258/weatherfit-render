@@ -1,0 +1,47 @@
+.weather-location-button{display:inline-flex;align-items:center;gap:7px;min-height:42px;max-width:100%;padding:4px 8px 4px 0;border:0;background:transparent;color:var(--pine);font:inherit;font-size:18px;font-weight:650;text-align:left}
+.weather-location-button span{overflow-wrap:anywhere}
+.weather-location-button .icon{width:18px;height:18px;flex:none}
+.weather-location-button .icon:last-child{width:15px;height:15px}
+.weather-location-input{display:flex;align-items:stretch;gap:10px}
+.weather-location-input .input{flex:1;min-width:0;font-size:16px}
+.weather-location-input .button{flex:none}
+.weather-location-results{list-style:none;padding:0;margin:12px 0 0;max-height:340px;overflow:auto}
+.weather-location-results li{border-top:1px solid var(--line)}
+.weather-location-results button{width:100%;min-height:50px;display:flex;gap:12px;align-items:center;justify-content:space-between;padding:10px 8px;border:0;text-align:left;background:transparent;color:var(--pine)}
+.weather-location-results button:hover,.weather-location-results button:focus-visible{background:var(--mint)}
+.weather-location-results strong,.weather-location-results small{display:block;overflow-wrap:anywhere}
+.weather-location-results small{margin-top:3px;color:var(--muted)}
+.weather-location-results button>:last-child{flex:none}
+.weather-plan{margin:22px 0 32px;padding:20px 24px}
+.weather-plan-header,.weather-plan-controls{display:flex;gap:14px;align-items:center;justify-content:space-between}
+.weather-plan-header h2{font-size:20px;margin:0 0 6px}
+.weather-plan-header p,.weather-plan-empty,.weather-plan-row p{font-size:14px;color:var(--muted);line-height:1.6;margin:0}
+.weather-plan-empty{margin-top:15px}
+.weather-plan-days{display:flex;gap:2px;padding:3px;border-radius:8px;background:var(--ground)}
+.weather-plan-days button{min-height:36px;min-width:51px;padding:5px 8px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--pine);font:inherit;font-size:14px;white-space:nowrap}
+.weather-plan-days button[aria-pressed=true]{background:white;border-color:var(--line);font-weight:650}
+.weather-plan-more{display:flex;align-items:center;gap:10px;margin:10px 0 0;color:var(--muted);font-size:.875rem}
+.weather-plan-more .input{width:auto;min-height:44px;margin:0;font-size:1rem}
+.weather-plan-events{margin:16px 0 0;padding:0;list-style:none}
+.weather-plan-row{display:grid;grid-template-columns:112px minmax(0,1fr) auto;gap:14px;align-items:baseline;padding:12px;border-top:1px solid var(--line)}
+.weather-plan-row-selected{background:var(--mint)}
+.weather-plan-clock{font-size:14px;font-variant-numeric:tabular-nums;color:var(--pine);white-space:nowrap}
+.weather-plan-content h3{font-size:16px;margin:0 0 4px;overflow-wrap:anywhere}
+.weather-plan-row p{overflow-wrap:anywhere}
+.weather-plan-row .weather-plan-tip{margin-top:5px;color:var(--ink)}
+.weather-plan-actions{display:flex;gap:14px}
+.weather-plan-actions button{min-height:38px;white-space:nowrap}
+.weather-plan-selection{display:flex;align-items:baseline;justify-content:space-between;gap:14px;padding-top:10px;font-size:14px;color:var(--muted);overflow-wrap:anywhere}
+.weather-plan-selection button{flex:none;min-height:42px}
+.weather-event-form .form-columns>.input,.weather-event-form .form-columns .input{width:100%;min-width:0;font-size:16px}
+.weather-event-form .form-columns{row-gap:12px}
+.weather-plan-scene{font-size:14px;color:var(--pine)}
+@media(max-width:650px){
+  .weather-plan{padding:16px;margin:18px 0 24px}
+  .weather-plan-header{align-items:flex-start;flex-direction:column;gap:12px}
+  .weather-plan-controls{width:100%}
+  .weather-plan-row{grid-template-columns:1fr auto;gap:4px 10px;padding:12px 8px}
+  .weather-plan-clock{grid-column:1/-1}
+  .weather-plan-actions{gap:11px}
+  .weather-plan-selection{flex-wrap:wrap;gap:0 12px}
+}

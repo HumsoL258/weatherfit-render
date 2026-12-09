@@ -1,0 +1,18 @@
+.login-panel.account-login-panel{max-width:520px;text-align:left}
+.account-login-panel h2{margin:0 0 16px}
+.account-form{display:grid;gap:10px;max-width:440px}
+.account-form label{margin:0;font-size:14px;font-weight:600}
+.account-form .input{width:100%;min-width:0;font-size:16px}
+.account-methods{display:flex;width:max-content;gap:4px;margin:4px 0 12px;padding:4px;border-radius:8px;background:var(--ground)}
+.account-methods button{min-height:40px;padding:8px 16px;border:1px solid transparent;border-radius:6px;background:transparent;color:var(--pine);font:inherit}
+.account-methods button[aria-pressed=true]{background:#fff;border-color:var(--line);font-weight:650}
+.account-verify:not([hidden]){display:grid;gap:8px}
+.account-buttons,.account-profile-controls{display:flex;flex-wrap:wrap;gap:10px}
+.account-buttons [hidden]{display:none}
+.account-buttons{margin-top:6px}
+.account-form .account-status{margin:2px 0 0;min-height:1.5em}
+.account-legacy{margin-top:20px;padding-top:16px;border-top:1px solid var(--line);max-width:440px}
+.account-legacy a{color:var(--pine);text-decoration:underline;text-underline-offset:3px}
+.account-legacy p{margin:6px 0 0}
+.account-profile-controls{margin-top:14px}
+@media(max-width:480px){.account-buttons .button{flex:1 1 auto}}

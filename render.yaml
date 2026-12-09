@@ -1,0 +1,28 @@
+services:
+  - type: web
+    name: weatherfit
+    runtime: node
+    region: singapore
+    plan: starter
+    buildCommand: npm ci --omit=dev
+    startCommand: npm run start:render
+    healthCheckPath: /api/auth/status
+    disk:
+      name: weatherfit-data
+      mountPath: /opt/weatherfit-data
+      sizeGB: 1
+    envVars:
+      - key: NODE_VERSION
+        value: "24.x"
+      - key: BIND_ADDRESS
+        value: "0.0.0.0"
+      - key: WEATHERFIT_DATA
+        value: /opt/weatherfit-data
+      - key: AUTH_EMAIL_ENABLED
+        value: "1"
+      - key: AUTH_CODE_SECRET
+        generateValue: true
+      - key: SMTP_URL
+        sync: false
+      - key: SMTP_FROM
+        sync: false
