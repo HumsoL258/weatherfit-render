@@ -33,7 +33,7 @@ function weatherLocationDialog(){
         <button class="button primary" type="submit">搜索</button>
       </div>
     </form>
-    <p class="field-help" id="weather-location-status" role="status">选择后保存为账号的常用天气地点。也可用拼音搜索。</p>
+    <p class="field-help" id="weather-location-status" role="status">选择后保存为你的常用天气地点。也可用拼音搜索。</p>
     <div id="weather-location-results">${weatherLocationResults(initial)}</div>`);
 }
 

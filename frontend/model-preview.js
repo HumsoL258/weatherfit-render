@@ -51,7 +51,7 @@ async function downloadPreview(path, signal, progress) {
   const response = await fetch(path, {credentials:'same-origin', signal, cache:'no-store'});
   if (response.status === 401) await localOffline?.clear();
   if (!response.ok) throw new Error(response.status === 401
-    ? '登录已失效，请重新登录后预览。' : '模型文件暂时无法读取，请重试。');
+    ? '连接已失效，请刷新页面后预览。' : '模型文件暂时无法读取，请重试。');
   const total = response.headers.get('Content-Encoding') ? 0 : Number(response.headers.get('Content-Length'));
   if (total > modelPreviewLimit || !response.body) throw new Error('文件无法在此处预览，可以下载 GLB。');
   const reader = response.body.getReader();
