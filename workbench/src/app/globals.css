@@ -1278,6 +1278,305 @@ svg {
   padding: 0;
   color: var(--ink);
 }
+.dialog-wide {
+  width: min(760px, calc(100% - 26px));
+}
+.wardrobe-actions,
+.outfit-utilities,
+.scene-control,
+.inventory-actions,
+.look-controls {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.wardrobe-actions {
+  justify-content: flex-end;
+}
+.outfit-utilities {
+  margin-block: 16px 6px;
+}
+.outfit-utilities .choice,
+.packing-results .choice {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.scene-control select,
+.inventory-actions select {
+  padding: 6px 8px;
+  min-height: 34px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink);
+}
+.outfit-reason {
+  margin: 0 0 13px;
+  display: grid;
+  gap: 3px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.outfit-reason p:first-child {
+  color: var(--ink);
+}
+.sheet-intro,
+.album-status {
+  color: var(--muted);
+  font-size: 13px;
+}
+.editor-form label.album-picker {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  position: relative;
+  padding: 15px;
+  min-height: 65px;
+  color: var(--accent-strong);
+  background: var(--accent-soft);
+  border: 1px dashed #ba8f7c;
+  border-radius: 9px;
+}
+.album-picker small {
+  display: block;
+  color: var(--muted);
+}
+.album-picker input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.album-picker:focus-within {
+  outline: 2px solid var(--accent);
+  outline-offset: 3px;
+}
+.album-picker:has(:disabled) {
+  opacity: 0.75;
+}
+.album-status,
+.packing-days span,
+.mannequin-stage > span {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.album-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.album-grid:empty {
+  display: none;
+}
+.album-draft {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.album-draft-image {
+  height: 145px;
+  padding: 9px;
+  background: var(--panel);
+}
+.album-draft-image img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.album-fields {
+  padding: 12px;
+  display: grid;
+  gap: 7px;
+}
+.season-field {
+  border: 0;
+  margin: 0;
+  padding: 3px 0;
+  color: var(--muted);
+  min-width: 0;
+}
+.season-field legend {
+  padding: 0;
+  font-weight: 650;
+  font-size: 13px;
+}
+.season-field .check-field {
+  min-height: 40px;
+  padding-inline: 5px;
+}
+.fit-layout {
+  display: grid;
+  grid-template-columns: minmax(160px, 1fr) minmax(0, 0.93fr);
+  gap: 20px;
+  align-items: start;
+}
+.mannequin-stage {
+  background: #e9e8db;
+  color: #474c41;
+  border-radius: 10px;
+  padding: 12px 14px 0;
+}
+.mannequin-stage.rainy {
+  background: #e0e9ea;
+  color: #3c555c;
+}
+.mannequin-stage > span {
+  font-size: 12px;
+  font-weight: 650;
+}
+.mannequin-stage svg[role="img"] {
+  display: block;
+  max-height: 365px;
+  margin-inline: auto;
+  width: 100%;
+}
+.fit-measures {
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.fit-measures :is(p, small) {
+  color: var(--muted);
+  font-size: 13px;
+  margin-top: 4px;
+}
+.feedback-item,
+.feedback-history li {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  border-bottom: 1px solid var(--line);
+  padding-block: 8px;
+}
+.feedback-history {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.insights-stack {
+  display: grid;
+  gap: 16px;
+}
+.insights-note {
+  margin-block: 8px 12px;
+}
+.saved-looks {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+  gap: 12px;
+  margin-top: 12px;
+}
+.saved-look {
+  display: grid;
+  gap: 3px;
+  align-content: start;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+}
+.saved-look small,
+.inventory-table small {
+  color: var(--muted);
+}
+.saved-look-images {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  height: 52px;
+  gap: 3px;
+  margin-bottom: 4px;
+}
+.saved-look-images > div {
+  display: grid;
+  place-items: center;
+  background: var(--panel);
+  border-radius: 4px;
+  overflow: hidden;
+}
+.saved-look-images :is(img, svg) {
+  width: 100%;
+  height: 52px;
+  object-fit: contain;
+}
+.saved-look-images svg {
+  width: 25px;
+}
+.inventory-table-wrap {
+  overflow-x: auto;
+}
+.inventory-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+.inventory-table :is(th, td) {
+  padding: 9px 12px 9px 0;
+  border-bottom: 1px solid var(--line);
+  text-align: start;
+  vertical-align: top;
+}
+.inventory-table th {
+  color: var(--muted);
+  font-size: 12px;
+}
+.inventory-table small {
+  display: block;
+}
+.inventory-actions > button {
+  white-space: nowrap;
+  min-height: 34px;
+}
+.packing-days {
+  display: flex;
+  flex-wrap: wrap;
+  padding-block: 10px;
+  gap: 6px;
+}
+.packing-days span {
+  background: var(--panel);
+  padding: 4px 8px;
+  border-radius: 5px;
+}
+.packing-checklist {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px 8px;
+}
+.packing-checklist label {
+  min-height: 42px;
+}
+@media (max-width: 600px) {
+  .wardrobe-actions {
+    justify-content: flex-start;
+  }
+  .wardrobe-actions .button,
+  .outfit-utilities .choice,
+  .feedback-item .choice {
+    min-height: 44px;
+  }
+  .album-grid,
+  .fit-layout {
+    grid-template-columns: 1fr;
+  }
+  .mannequin-stage svg[role="img"] {
+    max-height: 250px;
+  }
+  .inventory-table :is(th, td) {
+    padding-right: 5px;
+    font-size: 12px;
+  }
+  .inventory-actions {
+    gap: 3px;
+  }
+  .fit-layout {
+    gap: 12px;
+  }
+}
 .dialog[open] {
   animation: enter 230ms var(--ease) both;
 }

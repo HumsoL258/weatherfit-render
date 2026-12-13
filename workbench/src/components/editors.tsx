@@ -14,15 +14,19 @@ import {
   categories,
   localDate,
   markets,
+  materials,
   measurementFields,
   occasions,
   parseProductLink,
+  seasons,
   type Category,
   type Garment,
   type Market,
+  type Material,
   type Measurements,
   type Occasion,
   type Plan,
+  type Season,
   type Style,
   type Wish,
 } from "@/lib/weatherfit";
@@ -46,7 +50,10 @@ export function GarmentEditor({
     const fields = new FormData(event.currentTarget);
     const name = String(fields.get("name") ?? "").trim();
     if (!name) return;
+    const numeric = (key: string) =>
+      fields.get(key) === "" ? undefined : Number(fields.get(key));
     onSave({
+      ...item,
       id: item?.id ?? crypto.randomUUID(),
       name,
       category: fields.get("category") as Category,
@@ -55,6 +62,12 @@ export function GarmentEditor({
       warmth: Number(fields.get("warmth")),
       available: fields.get("available") === "yes",
       image,
+      material: fields.get("material") as Material,
+      seasons: fields.getAll("seasons") as Season[],
+      price: numeric("price"),
+      chest: numeric("chest"),
+      waist: numeric("waist"),
+      addedAt: item ? item.addedAt : localDate(),
     });
   }
   return (
@@ -118,6 +131,67 @@ export function GarmentEditor({
               <option value="2">中等</option>
               <option value="3">加厚</option>
             </select>
+          </label>
+        </div>
+        <div className="field-row">
+          <label>
+            材质
+            <select name="material" defaultValue={item?.material ?? "不确定"}>
+              {materials.map((material) => (
+                <option key={material}>{material}</option>
+              ))}
+            </select>
+          </label>
+          <label>
+            购买价（元）
+            <input
+              name="price"
+              type="number"
+              min="0"
+              max="1000000"
+              step="0.01"
+              defaultValue={item?.price}
+            />
+          </label>
+        </div>
+        <fieldset className="season-field">
+          <legend>适穿季节</legend>
+          <div className="choice-row">
+            {seasons.map((season) => (
+              <label className="check-field" key={season}>
+                <input
+                  type="checkbox"
+                  name="seasons"
+                  value={season}
+                  defaultChecked={item?.seasons?.includes(season)}
+                />
+                {season}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+        <div className="field-row">
+          <label>
+            成衣胸围（cm）
+            <input
+              name="chest"
+              type="number"
+              min="20"
+              max="400"
+              step="0.1"
+              defaultValue={item?.chest}
+            />
+          </label>
+          <label>
+            成衣腰围（cm）
+            <input
+              name="waist"
+              type="number"
+              min="20"
+              max="400"
+              step="0.1"
+              defaultValue={item?.waist}
+            />
           </label>
         </div>
         <label>

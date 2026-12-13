@@ -39,6 +39,10 @@ export const measurementFields = [
 export type Measurements = Partial<
   Record<(typeof measurementFields)[number]["key"], number>
 >;
+export type AvatarAppearance = {
+  tone: "浅肤色" | "小麦色" | "深肤色";
+  hair: "短发" | "长发" | "无发";
+};
 export const categories = ["外套", "上装", "下装", "鞋履", "配饰"] as const;
 export type Category = (typeof categories)[number];
 export const occasions = [
@@ -47,11 +51,50 @@ export const occasions = [
   "休闲出行",
   "户外活动",
   "约会聚餐",
+  "运动健身",
+  "居家休息",
+  "聚会派对",
+  "旅行途中",
 ] as const;
 export type Occasion = (typeof occasions)[number];
 export const markets = ["京东", "淘宝", "天猫", "拼多多"] as const;
 export type Market = (typeof markets)[number];
 export type Style = "简约" | "正式" | "休闲";
+export const materials = [
+  "棉",
+  "亚麻",
+  "羊毛",
+  "牛仔",
+  "化纤",
+  "皮革",
+  "混纺",
+  "其他",
+  "不确定",
+] as const;
+export type Material = (typeof materials)[number];
+export const seasons = ["春", "夏", "秋", "冬"] as const;
+export type Season = (typeof seasons)[number];
+
+export type FeedbackKind = "like" | "dislike" | "thick";
+export type GarmentFeedback = {
+  id: string;
+  kind: FeedbackKind;
+  scene: Occasion;
+  date: string;
+};
+export type WearLog = {
+  date: string;
+  names: string[];
+  itemIds?: string[];
+  feedback?: string;
+};
+export type LookCard = {
+  id: string;
+  itemIds: string[];
+  scene: Occasion;
+  date: string;
+  feels?: number;
+};
 
 export interface Garment {
   id: string;
@@ -62,6 +105,13 @@ export interface Garment {
   style: Style;
   image?: string;
   available: boolean;
+  material?: Material;
+  seasons?: Season[];
+  price?: number;
+  addedAt?: string;
+  chest?: number;
+  waist?: number;
+  review?: "转卖" | "捐赠";
 }
 
 export interface Plan {
@@ -90,6 +140,7 @@ export interface Preferences {
   style: Style;
   styleNotes?: string;
   measurements?: Measurements;
+  avatar?: AvatarAppearance;
   shopping: boolean;
 }
 
@@ -244,17 +295,18 @@ export function sampleWeather(locationKey: string, date: string): Weather {
 
 export function pointsForDay(weather: Weather, date: string) {
   const points = weather.hours.filter(({ time }) => time.startsWith(date));
-  return [8, 11, 14, 17, 20]
+  const selected = [8, 11, 14, 17, 20]
     .map((hour) => nearestPoint(points, `${String(hour).padStart(2, "0")}:00`))
     .filter((point): point is WeatherPoint => Boolean(point));
+  return [...new Map(selected.map((point) => [point.time, point])).values()];
 }
 
 export function nearestPoint(points: WeatherPoint[], time: string) {
-  const hour = Number(time.slice(0, 2));
+  const minutes = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5));
+  const target = minutes(time);
   return points.reduce<WeatherPoint | undefined>((closest, point) => {
-    const distance = Math.abs(Number(point.time.slice(11, 13)) - hour);
-    return !closest ||
-      distance < Math.abs(Number(closest.time.slice(11, 13)) - hour)
+    const distance = Math.abs(minutes(point.time.slice(11)) - target);
+    return !closest || distance < Math.abs(minutes(closest.time.slice(11)) - target)
       ? point
       : closest;
   }, undefined);
@@ -328,17 +380,19 @@ export function localIntent(message: string): Intent {
   const budget = message.match(
     /(?:预算\s*[¥￥]?\s*(\d{1,5})|(\d{1,5})\s*(?:元|块)(?:以内|以下)?)/,
   );
-  const occasion = /见客户|面试|正式|开会|会议/.test(message)
-    ? "正式会面"
-    : /约会|聚餐|晚饭/.test(message)
-      ? "约会聚餐"
-      : /徒步|露营|运动|户外|音乐节/.test(message)
-        ? "户外活动"
-        : /通勤|上班|上学/.test(message)
-          ? "日常通勤"
-          : /周末|休闲/.test(message)
-            ? "休闲出行"
-            : null;
+  const patterns: [RegExp, Occasion][] = [
+    [/见客户|面试|正式|开会|会议/, "正式会面"],
+    [/约会|聚餐|晚饭/, "约会聚餐"],
+    [/跑步|健身|运动|打球|瑜伽/, "运动健身"],
+    [/在家|居家|宅家/, "居家休息"],
+    [/派对|聚会|酒会/, "聚会派对"],
+    [/旅行|旅游|飞机|机场/, "旅行途中"],
+    [/徒步|露营|户外|音乐节/, "户外活动"],
+    [/通勤|上班|上学/, "日常通勤"],
+    [/周末|休闲/, "休闲出行"],
+  ];
+  const occasion =
+    patterns.find(([pattern]) => pattern.test(message))?.[1] ?? null;
   return {
     occasion,
     dayOffset: /后天/.test(message)
@@ -378,6 +432,7 @@ export function buildOutfit({
   locked,
   current,
   revision = 0,
+  feedback = [],
 }: {
   garments: Garment[];
   weather: Weather;
@@ -388,6 +443,7 @@ export function buildOutfit({
   locked: string[];
   current?: Garment[];
   revision?: number;
+  feedback?: GarmentFeedback[];
 }) {
   const dayPlans = plans
     .filter((plan) => plan.date === date)
@@ -408,20 +464,52 @@ export function buildOutfit({
       : preferences.sensitivity === "怕热"
         ? 3
         : 0);
+  const high = Math.max(
+    feels,
+    ...forPlan.flatMap((point) => (point ? [point.feels] : [])),
+  );
   const rain = forPlan.some((point) => (point?.rain ?? 0) >= 55);
   const occasion =
     intent.occasion ??
     dayPlans.find((plan) => plan.occasion === "正式会面")?.occasion ??
     dayPlans[0]?.occasion ??
     "日常通勤";
+  const active = occasion === "运动健身" || occasion === "户外活动";
+  const home = occasion === "居家休息";
+  const travel = occasion === "旅行途中";
   const style =
     occasion === "正式会面"
       ? "正式"
-      : occasion === "户外活动" || occasion === "休闲出行"
+      : active || home || travel || occasion === "休闲出行"
         ? "休闲"
         : preferences.style;
+  const sceneFeedback = feedback.filter((entry) => entry.scene === occasion);
+  const likes = new Set(
+    sceneFeedback
+      .filter((entry) => entry.kind === "like")
+      .map((entry) => entry.id),
+  );
+  const tooThick = new Set(
+    sceneFeedback
+      .filter((entry) => entry.kind === "thick")
+      .map((entry) => entry.id),
+  );
+  const dislike = new Set(
+    feedback
+      .filter((entry) => entry.kind === "dislike")
+      .map((entry) => entry.id),
+  );
+  const month = Number(date.slice(5, 7));
+  const season: Season =
+    month >= 3 && month <= 5
+      ? "春"
+      : month <= 8 && month >= 6
+        ? "夏"
+        : month <= 11 && month >= 9
+          ? "秋"
+          : "冬";
   const required = [
-    ...(temperature < 23 ||
+    ...((!home && temperature < (active ? 18 : 23)) ||
     locked.some((id) =>
       garments.some((item) => item.id === id && item.category === "外套"),
     )
@@ -429,12 +517,18 @@ export function buildOutfit({
       : []),
     "上装",
     "下装",
-    "鞋履",
+    ...(!home ? ["鞋履"] : []),
   ] as Category[];
-  const slots =
-    intent.change && !required.includes(intent.change)
-      ? [...required, intent.change]
-      : required;
+  const fixedItems = locked.flatMap((id) =>
+    garments.filter((item) => item.id === id && item.available),
+  );
+  const slots = [
+    ...new Set([
+      ...required,
+      ...fixedItems.map((item) => item.category),
+      ...(intent.change ? [intent.change] : []),
+    ]),
+  ];
   const excluded = (item: Garment) =>
     intent.excludes.some(
       (term) =>
@@ -444,17 +538,48 @@ export function buildOutfit({
     );
   const signals = styleSignals(preferences.styleNotes);
   const score = (item: Garment) => {
+    const garmentText = `${item.name} ${item.material ?? ""}`;
     const target =
       item.category === "外套"
         ? temperature < 12
           ? 3
           : 2
-        : temperature < 14
+        : temperature < (active ? 10 : 18)
           ? 2
           : 1;
+    const hotPenalty =
+      high >= 30 && item.category !== "外套"
+        ? Math.max(0, item.warmth - 1) * 1.4
+        : 0;
+    const ventilation =
+      (active || high >= 28) && /速干|透气|网眼|亚麻/.test(garmentText)
+        ? 1.8
+        : 0;
+    const movement =
+      active && /运动|速干|慢跑|跑鞋|网面|弹力/.test(garmentText) ? 2.2 : 0;
+    const occasionFit =
+      occasion === "正式会面" && /西裤|衬衫|西装|乐福/.test(garmentText)
+        ? 1.5
+        : 0;
+    const casualFit =
+      home && /针织|棉|宽松|卫衣|睡衣|居家/.test(garmentText) ? 1.8 : 0;
+    const socialFit =
+      (occasion === "约会聚餐" || occasion === "聚会派对") &&
+      /连衣裙|西装|衬衫|乐福|简约/.test(`${garmentText} ${item.style}`)
+        ? 1
+        : 0;
     return (
       (item.style === style ? 1.4 : 0) -
       Math.abs(item.warmth - target) * (item.category === "外套" ? 2.5 : 1.8) +
+      ventilation +
+      movement +
+      occasionFit +
+      casualFit +
+      socialFit -
+      hotPenalty +
+      (likes.has(item.id) ? 1.5 : 0) -
+      (tooThick.has(item.id) ? 3.5 : 0) -
+      (item.seasons?.length && !item.seasons.includes(season) ? 1.2 : 0) +
       Math.max(
         -3.2,
         Math.min(
@@ -474,15 +599,22 @@ export function buildOutfit({
   const missing: Category[] = [];
   const items = slots.flatMap((slot) => {
     const available = garments.filter(
-      (item) => item.category === slot && item.available && !excluded(item),
+      (item) =>
+        item.category === slot &&
+        item.available &&
+        !excluded(item) &&
+        (!dislike.has(item.id) || locked.includes(item.id)),
     );
     const previous = current?.find((item) => item.category === slot);
-    const fixed = available.find(
-      (item) =>
-        locked.includes(item.id) ||
-        (item.id === previous?.id &&
-          (intent.lock === slot || (intent.change && intent.change !== slot))),
-    );
+    const fixed =
+      fixedItems.find(
+        (item) => item.category === slot && available.includes(item),
+      ) ??
+      available.find(
+        (item) =>
+          item.id === previous?.id &&
+          (intent.lock === slot || (intent.change && intent.change !== slot)),
+      );
     const candidates = [...available].sort((a, b) => score(b) - score(a));
     const alternative =
       intent.change === slot
@@ -494,16 +626,36 @@ export function buildOutfit({
     return chosen ? [chosen] : [];
   });
   const outer = items.find((item) => item.category === "外套");
+  const reason = home
+    ? "优先柔软、活动方便的居家单品，鞋履可按需要自选。"
+    : active
+      ? "优先活动方便、透气的单品，留意衣橱里是否已有运动鞋。"
+      : occasion === "正式会面"
+        ? "优先整洁、有结构的单品，兼顾室外与室内的温差。"
+        : travel
+          ? "优先舒适、容易叠穿和重复搭配的单品。"
+          : occasion === "约会聚餐" || occasion === "聚会派对"
+            ? "优先协调好搭的单品，外层可随室内外温度调整。"
+            : "兼顾出门时的体感与日间活动，优先选衣橱里容易搭配的单品。";
+  const thermal =
+    high >= 30
+      ? `行程最高体感约 ${Math.round(high)}°，热的时候保持轻薄单层，优先透气面料。`
+      : high >= 24
+        ? `行程最高体感约 ${Math.round(high)}°，轻薄上装配常规下装，早晚有温差时再加外层。`
+        : "体感偏凉，按行程决定何时加减外层。";
   const segments = times.map((time, index) => {
     const point = forPlan[index];
     const plan = dayPlans[index];
     const label = plan?.title ?? ["早间出门", "日间活动", "傍晚返程"][index];
-    const outside = plan?.outdoor ?? index !== 1;
+    const outside =
+      plan?.outdoor ?? (!home && (active || intent.outdoor || index !== 1));
     const layer = outer
-      ? outside
+      ? outside && (point?.feels ?? feels) < 23
         ? `穿上${outer.name}`
-        : "进室内后可脱下外套"
-      : "以当前搭配为底";
+        : "可以脱下外套，以内搭为主"
+      : (point?.feels ?? feels) >= 30
+        ? "保留轻薄单层，优先透气面料"
+        : "以当前搭配为底";
     const action =
       point && point.rain >= 55 && outside ? `${layer}，带把伞` : layer;
     return { time, label, action, feels: point?.feels };
@@ -515,6 +667,8 @@ export function buildOutfit({
     occasion,
     rain,
     temperature: feels,
+    reason,
+    thermal,
     date,
     forecastAvailable: points.length > 0,
   };
