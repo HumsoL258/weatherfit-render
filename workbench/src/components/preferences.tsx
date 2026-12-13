@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Check, ChevronRight, LocateFixed, MapPin, Search } from "lucide-react";
+import { searchWeatherLocations } from "@/lib/weather-locations";
 import {
   cities,
   measurementFields,
@@ -55,13 +56,22 @@ export function LocationEditor({
     setResults([]);
     setMessage("");
     try {
-      const response = await fetch(
-        `/api/workbench/locations?name=${encodeURIComponent(query.trim())}`,
+      const name = query.trim();
+      const locations = await fetch(
+        `/api/workbench/locations?name=${encodeURIComponent(name)}`,
         { signal: controller.signal },
-      );
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.error);
-      const locations = body.locations as LocationResult[];
+      )
+        .then(async (response) => {
+          if (!response.ok) throw new Error("Location proxy unavailable");
+          return (await response.json()).locations as LocationResult[];
+        })
+        .catch(() =>
+          searchWeatherLocations(
+            name,
+            AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+          ),
+        );
+      if (controller.signal.aborted) return;
       setResults(locations);
       if (!locations.length)
         setMessage("没有找到匹配地点。可改搜附近区县，或填写经纬度。");

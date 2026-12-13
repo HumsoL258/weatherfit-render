@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { fetchForecast } from "@/lib/open-meteo";
 import {
   ArrowDown,
   ArrowRight,
@@ -205,17 +206,25 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
       signal: controller.signal,
     })
       .then(async (response) => {
-        if (response.ok) {
-          const value = (await response.json()) as Weather;
-          if (!controller.signal.aborted) setForecast(value);
-        }
+        if (!response.ok) throw new Error("Weather proxy unavailable");
+        return (await response.json()) as Weather;
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        return fetchForecast(
+          { latitude: Number(latitude), longitude: Number(longitude) },
+          AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+        );
+      })
+      .then((value) => {
+        if (value && !controller.signal.aborted) setForecast(value);
       })
       .catch(() => undefined)
       .finally(() => {
         if (!controller.signal.aborted) setWeatherLoading(false);
       });
     return () => controller.abort();
-  }, [weatherQuery, loaded]);
+  }, [weatherQuery, latitude, longitude, loaded]);
 
   const weather = useMemo(
     () =>
