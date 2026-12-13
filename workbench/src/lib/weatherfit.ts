@@ -1,0 +1,578 @@
+export const cities = {
+  shanghai: { label: "上海", latitude: 31.2304, longitude: 121.4737 },
+  beijing: { label: "北京", latitude: 39.9042, longitude: 116.4074 },
+  jinan: { label: "济南", latitude: 36.6512, longitude: 117.1201 },
+  hangzhou: { label: "杭州", latitude: 30.2741, longitude: 120.1551 },
+  chengdu: { label: "成都", latitude: 30.5728, longitude: 104.0668 },
+  shenzhen: { label: "深圳", latitude: 22.5431, longitude: 114.0579 },
+  guangzhou: { label: "广州", latitude: 23.1291, longitude: 113.2644 },
+  nanjing: { label: "南京", latitude: 32.0603, longitude: 118.7969 },
+} as const;
+
+export type City = keyof typeof cities;
+
+export type Coordinates = { latitude: number; longitude: number };
+export type CustomLocation = Coordinates & { label: string };
+
+export function validCoordinates(latitude: number, longitude: number) {
+  return (
+    Number.isFinite(latitude) &&
+    Math.abs(latitude) <= 90 &&
+    Number.isFinite(longitude) &&
+    Math.abs(longitude) <= 180
+  );
+}
+
+export function weatherLocationKey({ latitude, longitude }: Coordinates) {
+  // A weather grid does not need the original street-level precision.
+  return `${Number(latitude.toFixed(3))},${Number(longitude.toFixed(3))}`;
+}
+
+export const measurementFields = [
+  { key: "height", label: "身高", unit: "cm", min: 45, max: 275 },
+  { key: "weight", label: "体重", unit: "kg", min: 5, max: 600 },
+  { key: "shoulder", label: "肩宽", unit: "cm", min: 10, max: 120 },
+  { key: "chest", label: "胸围", unit: "cm", min: 20, max: 300 },
+  { key: "waist", label: "腰围", unit: "cm", min: 20, max: 350 },
+  { key: "hips", label: "臀围", unit: "cm", min: 20, max: 350 },
+] as const;
+export type Measurements = Partial<
+  Record<(typeof measurementFields)[number]["key"], number>
+>;
+export const categories = ["外套", "上装", "下装", "鞋履", "配饰"] as const;
+export type Category = (typeof categories)[number];
+export const occasions = [
+  "日常通勤",
+  "正式会面",
+  "休闲出行",
+  "户外活动",
+  "约会聚餐",
+] as const;
+export type Occasion = (typeof occasions)[number];
+export const markets = ["京东", "淘宝", "天猫", "拼多多"] as const;
+export type Market = (typeof markets)[number];
+export type Style = "简约" | "正式" | "休闲";
+
+export interface Garment {
+  id: string;
+  name: string;
+  category: Category;
+  color: string;
+  warmth: number;
+  style: Style;
+  image?: string;
+  available: boolean;
+}
+
+export interface Plan {
+  id: string;
+  title: string;
+  date: string;
+  time: string;
+  occasion: Occasion;
+  outdoor: boolean;
+}
+
+export interface Wish {
+  id: string;
+  name: string;
+  market: Market;
+  url: string;
+  category: Category;
+  image?: string;
+  isSearch?: boolean;
+}
+
+export interface Preferences {
+  city: City;
+  customLocation?: CustomLocation;
+  sensitivity: "怕冷" | "适中" | "怕热";
+  style: Style;
+  styleNotes?: string;
+  measurements?: Measurements;
+  shopping: boolean;
+}
+
+export interface WeatherPoint {
+  time: string;
+  temperature: number;
+  feels: number;
+  code: number;
+  rain: number;
+}
+
+export interface Weather {
+  locationKey: string;
+  source: "open-meteo" | "sample";
+  current: WeatherPoint & { wind: number; humidity: number };
+  days: { date: string; high: number; low: number }[];
+  hours: WeatherPoint[];
+}
+
+export const defaultPreferences: Preferences = {
+  city: "shanghai",
+  sensitivity: "适中",
+  style: "简约",
+  shopping: true,
+};
+
+export const seedGarments: Garment[] = [
+  {
+    id: "wool",
+    name: "炭灰羊毛大衣",
+    category: "外套",
+    color: "炭灰",
+    warmth: 3,
+    style: "正式",
+    image: "/fashion/wool.webp",
+    available: true,
+  },
+  {
+    id: "knit",
+    name: "燕麦色针织衫",
+    category: "上装",
+    color: "燕麦",
+    warmth: 2,
+    style: "简约",
+    image: "/fashion/knit.webp",
+    available: true,
+  },
+  {
+    id: "slacks",
+    name: "深色直筒西裤",
+    category: "下装",
+    color: "深灰",
+    warmth: 2,
+    style: "正式",
+    image: "/fashion/slacks.webp",
+    available: true,
+  },
+  {
+    id: "loafers",
+    name: "黑色皮质乐福鞋",
+    category: "鞋履",
+    color: "黑色",
+    warmth: 2,
+    style: "正式",
+    image: "/fashion/loafers.webp",
+    available: true,
+  },
+  {
+    id: "trench",
+    name: "驼色系带风衣",
+    category: "外套",
+    color: "驼色",
+    warmth: 2,
+    style: "简约",
+    image: "/fashion/trench.webp",
+    available: true,
+  },
+  {
+    id: "jeans",
+    name: "深蓝直筒牛仔裤",
+    category: "下装",
+    color: "深蓝",
+    warmth: 2,
+    style: "休闲",
+    image: "/fashion/jeans.webp",
+    available: true,
+  },
+  {
+    id: "shirt",
+    name: "浅蓝棉质衬衫",
+    category: "上装",
+    color: "浅蓝",
+    warmth: 1,
+    style: "简约",
+    image: "/fashion/shirt.webp",
+    available: true,
+  },
+  {
+    id: "bag",
+    name: "棕色皮质斜挎包",
+    category: "配饰",
+    color: "棕色",
+    warmth: 1,
+    style: "简约",
+    image: "/fashion/bag.webp",
+    available: true,
+  },
+];
+
+export function localDate(offset = 0) {
+  const date = new Date(Date.now() + offset * 86_400_000);
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Shanghai",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(date);
+}
+
+export function weatherName(code: number) {
+  if (code === 0) return "晴";
+  if (code <= 2) return "晴间多云";
+  if (code === 3) return "阴";
+  if (code <= 48) return "有雾";
+  if ([71, 73, 75, 77, 85, 86].includes(code)) return "有雪";
+  if (code >= 95) return "雷阵雨";
+  return "有雨";
+}
+
+export function sampleWeather(locationKey: string, date: string): Weather {
+  const points: WeatherPoint[] = [
+    [8, 9, 8, 2, 10],
+    [11, 13, 12, 1, 10],
+    [14, 16, 15, 0, 15],
+    [17, 13, 12, 2, 20],
+    [20, 10, 9, 3, 25],
+  ].map(([hour, temperature, feels, code, rain]) => ({
+    time: `${date}T${String(hour).padStart(2, "0")}:00`,
+    temperature,
+    feels,
+    code,
+    rain,
+  }));
+  return {
+    locationKey,
+    source: "sample",
+    current: { ...points[1], wind: 12, humidity: 64 },
+    days: [{ date, high: 16, low: 9 }],
+    hours: points,
+  };
+}
+
+export function pointsForDay(weather: Weather, date: string) {
+  const points = weather.hours.filter(({ time }) => time.startsWith(date));
+  return [8, 11, 14, 17, 20]
+    .map((hour) => nearestPoint(points, `${String(hour).padStart(2, "0")}:00`))
+    .filter((point): point is WeatherPoint => Boolean(point));
+}
+
+export function nearestPoint(points: WeatherPoint[], time: string) {
+  const hour = Number(time.slice(0, 2));
+  return points.reduce<WeatherPoint | undefined>((closest, point) => {
+    const distance = Math.abs(Number(point.time.slice(11, 13)) - hour);
+    return !closest ||
+      distance < Math.abs(Number(closest.time.slice(11, 13)) - hour)
+      ? point
+      : closest;
+  }, undefined);
+}
+
+const styleTerms: readonly { text: RegExp; garment: RegExp }[] = [
+  { text: /简约|极简|基础款|minimal/i, garment: /简约/ },
+  { text: /正装|正式|商务|利落|成熟|formal/i, garment: /正式|西装|西裤|衬衫/ },
+  { text: /休闲|松弛|运动|街头|casual/i, garment: /休闲|牛仔|运动|卫衣/ },
+  { text: /宽松|廓形|oversize/i, garment: /宽松|廓形|oversize/i },
+  { text: /修身|合身/i, garment: /修身|合身/ },
+  {
+    text: /浅色|米白|奶油|燕麦|白色|浅蓝/i,
+    garment: /浅|淡|米白|奶油|燕麦|白色/,
+  },
+  { text: /深色|藏青|炭灰|深灰|深蓝/i, garment: /深|藏青|炭灰|黑/ },
+  { text: /黑色|全黑|黑白穿搭|black/i, garment: /黑/ },
+  { text: /中性色|大地色|驼色|卡其|棕色/i, garment: /中性|米|燕麦|驼|棕|卡其/ },
+  { text: /亮色|鲜艳|荧光|撞色/i, garment: /亮色|鲜艳|荧光|撞色|亮粉|亮橙/ },
+  { text: /针织|毛衣/i, garment: /针织|毛衣/ },
+  { text: /牛仔|denim/i, garment: /牛仔|denim/i },
+  { text: /衬衫|shirt/i, garment: /衬衫/ },
+  { text: /裙|dress|skirt/i, garment: /裙/ },
+  { text: /条纹|印花|格纹/i, garment: /条纹|印花|格纹/ },
+];
+
+function styleSignals(notes: string | undefined) {
+  return (notes ?? "")
+    .split(/[，,。；;\n]+|但是|不过|但(?!愿)/)
+    .flatMap((part) => {
+      const negation =
+        /不(?:喜欢|爱|想穿|穿|偏好|要)|避免|避开|拒绝|讨厌|少穿/.exec(part);
+      const segments = negation
+        ? [
+            { text: part.slice(0, negation.index), weight: 1 },
+            {
+              text: part.slice(negation.index + negation[0].length),
+              weight: -1.6,
+            },
+          ]
+        : [{ text: part, weight: 1 }];
+      return segments.flatMap(({ text, weight }) =>
+        styleTerms
+          .filter((term) => term.text.test(text))
+          .map((term) => ({ pattern: term.garment, weight })),
+      );
+    });
+}
+
+export interface Intent {
+  occasion: Occasion | null;
+  dayOffset: number;
+  outdoor: boolean;
+  shopping: boolean;
+  budget: number | null;
+  market: Market | null;
+  change: Category | null;
+  lock: Category | null;
+  excludes: string[];
+}
+
+export function localIntent(message: string): Intent {
+  const category = (text: string): Category | null => {
+    if (/外套|风衣|大衣/.test(text)) return "外套";
+    if (/裤|裙|下装/.test(text)) return "下装";
+    if (/鞋/.test(text)) return "鞋履";
+    if (/上衣|上装|毛衣|衬衫/.test(text)) return "上装";
+    if (/包|配饰/.test(text)) return "配饰";
+    return null;
+  };
+  const budget = message.match(
+    /(?:预算\s*[¥￥]?\s*(\d{1,5})|(\d{1,5})\s*(?:元|块)(?:以内|以下)?)/,
+  );
+  const occasion = /见客户|面试|正式|开会|会议/.test(message)
+    ? "正式会面"
+    : /约会|聚餐|晚饭/.test(message)
+      ? "约会聚餐"
+      : /徒步|露营|运动|户外|音乐节/.test(message)
+        ? "户外活动"
+        : /通勤|上班|上学/.test(message)
+          ? "日常通勤"
+          : /周末|休闲/.test(message)
+            ? "休闲出行"
+            : null;
+  return {
+    occasion,
+    dayOffset: /后天/.test(message)
+      ? 2
+      : /明天|明早|明晚/.test(message)
+        ? 1
+        : 0,
+    outdoor: /户外|骑车|步行|徒步|散步/.test(message),
+    shopping: /购买|买|预算|链接|京东|淘宝|天猫|拼多多/.test(message),
+    budget: budget ? Number(budget[1] || budget[2]) : null,
+    market: markets.find((market) => message.includes(market)) ?? null,
+    change: category(
+      message.match(
+        /(?:只换|换一件|换掉|换个|换下|换成|换)([^，。！、]{1,10})/,
+      )?.[1] ?? "",
+    ),
+    lock: category(
+      message.match(/([^，。！、]{1,12})(?:保留|别换|不换|保持)/)?.[1] ??
+        message.match(/(?:保留|别换|不换|保持)([^，。！、]{1,12})/)?.[1] ??
+        "",
+    ),
+    excludes: [
+      ...message.matchAll(
+        /(?:别穿|不穿|不要穿|不想穿|避开)([^，。！、\s]{1,10})/g,
+      ),
+    ].map((match) => match[1]),
+  };
+}
+
+export function buildOutfit({
+  garments,
+  weather,
+  date,
+  preferences,
+  intent,
+  plans,
+  locked,
+  current,
+  revision = 0,
+}: {
+  garments: Garment[];
+  weather: Weather;
+  date: string;
+  preferences: Preferences;
+  intent: Intent;
+  plans: Plan[];
+  locked: string[];
+  current?: Garment[];
+  revision?: number;
+}) {
+  const dayPlans = plans
+    .filter((plan) => plan.date === date)
+    .sort((a, b) => a.time.localeCompare(b.time));
+  const points = weather.hours.filter(({ time }) => time.startsWith(date));
+  const times = dayPlans.length
+    ? dayPlans.map((plan) => plan.time)
+    : ["08:00", "12:00", "18:00"];
+  const forPlan = times.map((time) => nearestPoint(points, time));
+  const feels = Math.min(
+    ...forPlan.flatMap((point) => (point ? [point.feels] : [])),
+    points.length ? Infinity : weather.current.feels,
+  );
+  const temperature =
+    feels +
+    (preferences.sensitivity === "怕冷"
+      ? -3
+      : preferences.sensitivity === "怕热"
+        ? 3
+        : 0);
+  const rain = forPlan.some((point) => (point?.rain ?? 0) >= 55);
+  const occasion =
+    intent.occasion ??
+    dayPlans.find((plan) => plan.occasion === "正式会面")?.occasion ??
+    dayPlans[0]?.occasion ??
+    "日常通勤";
+  const style =
+    occasion === "正式会面"
+      ? "正式"
+      : occasion === "户外活动" || occasion === "休闲出行"
+        ? "休闲"
+        : preferences.style;
+  const required = [
+    ...(temperature < 23 ||
+    locked.some((id) =>
+      garments.some((item) => item.id === id && item.category === "外套"),
+    )
+      ? ["外套" as const]
+      : []),
+    "上装",
+    "下装",
+    "鞋履",
+  ] as Category[];
+  const slots =
+    intent.change && !required.includes(intent.change)
+      ? [...required, intent.change]
+      : required;
+  const excluded = (item: Garment) =>
+    intent.excludes.some(
+      (term) =>
+        item.name.includes(term) ||
+        item.color.includes(term) ||
+        item.category === term,
+    );
+  const signals = styleSignals(preferences.styleNotes);
+  const score = (item: Garment) => {
+    const target =
+      item.category === "外套"
+        ? temperature < 12
+          ? 3
+          : 2
+        : temperature < 14
+          ? 2
+          : 1;
+    return (
+      (item.style === style ? 1.4 : 0) -
+      Math.abs(item.warmth - target) * (item.category === "外套" ? 2.5 : 1.8) +
+      Math.max(
+        -3.2,
+        Math.min(
+          2,
+          signals.reduce(
+            (total, signal) =>
+              total +
+              (signal.pattern.test(`${item.name} ${item.color} ${item.style}`)
+                ? signal.weight
+                : 0),
+            0,
+          ),
+        ),
+      )
+    );
+  };
+  const missing: Category[] = [];
+  const items = slots.flatMap((slot) => {
+    const available = garments.filter(
+      (item) => item.category === slot && item.available && !excluded(item),
+    );
+    const previous = current?.find((item) => item.category === slot);
+    const fixed = available.find(
+      (item) =>
+        locked.includes(item.id) ||
+        (item.id === previous?.id &&
+          (intent.lock === slot || (intent.change && intent.change !== slot))),
+    );
+    const candidates = [...available].sort((a, b) => score(b) - score(a));
+    const alternative =
+      intent.change === slot
+        ? candidates.find((item) => item.id !== previous?.id)
+        : undefined;
+    const chosen =
+      fixed ?? alternative ?? candidates[revision % (candidates.length || 1)];
+    if (!chosen) missing.push(slot);
+    return chosen ? [chosen] : [];
+  });
+  const outer = items.find((item) => item.category === "外套");
+  const segments = times.map((time, index) => {
+    const point = forPlan[index];
+    const plan = dayPlans[index];
+    const label = plan?.title ?? ["早间出门", "日间活动", "傍晚返程"][index];
+    const outside = plan?.outdoor ?? index !== 1;
+    const layer = outer
+      ? outside
+        ? `穿上${outer.name}`
+        : "进室内后可脱下外套"
+      : "以当前搭配为底";
+    const action =
+      point && point.rain >= 55 && outside ? `${layer}，带把伞` : layer;
+    return { time, label, action, feels: point?.feels };
+  });
+  return {
+    items,
+    missing,
+    segments,
+    occasion,
+    rain,
+    temperature: feels,
+    date,
+    forecastAvailable: points.length > 0,
+  };
+}
+
+export type Outfit = ReturnType<typeof buildOutfit>;
+
+export function parseProductLink(
+  input: string,
+): { url: string; market: Market } | null {
+  try {
+    const url = new URL(
+      (input.match(/https:\/\/[^\s，。；、]+/i)?.[0] ?? input.trim()).replace(
+        /[)）]+$/,
+        "",
+      ),
+    );
+    const host = url.hostname;
+    const domain = (value: string) =>
+      host === value || host.endsWith(`.${value}`);
+    const market = domain("tmall.com")
+      ? "天猫"
+      : domain("taobao.com") || domain("tb.cn")
+        ? "淘宝"
+        : domain("jd.com") || domain("3.cn")
+          ? "京东"
+          : domain("yangkeduo.com") || domain("pinduoduo.com")
+            ? "拼多多"
+            : null;
+    if (
+      !market ||
+      url.protocol !== "https:" ||
+      url.username ||
+      url.password ||
+      url.port
+    )
+      return null;
+    return { url: url.toString(), market };
+  } catch {
+    return null;
+  }
+}
+
+export function searchProducts(
+  market: Market,
+  keyword: string,
+  budget: number | null,
+) {
+  const query = encodeURIComponent(keyword);
+  const jdPrice = budget === null ? "" : `&ev=exprice_0-${budget}`;
+  switch (market) {
+    case "京东":
+      return `https://search.jd.com/Search?keyword=${query}&enc=utf-8${jdPrice}`;
+    case "淘宝":
+      return `https://s.taobao.com/search?q=${query}`;
+    case "天猫":
+      return `https://list.tmall.com/search_product.htm?q=${query}`;
+    case "拼多多":
+      return `https://mobile.yangkeduo.com/search_result.html?search_key=${query}`;
+  }
+}

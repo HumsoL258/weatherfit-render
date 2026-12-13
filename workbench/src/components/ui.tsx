@@ -1,0 +1,418 @@
+"use client";
+
+import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import {
+  ArrowDownRight,
+  Cloud,
+  CloudDrizzle,
+  CloudFog,
+  CloudLightning,
+  CloudRain,
+  CloudSnow,
+  CloudSun,
+  Droplets,
+  ExternalLink,
+  Heart,
+  ImagePlus,
+  LockKeyhole,
+  Shirt,
+  Sun,
+  Wind,
+  X,
+} from "lucide-react";
+import {
+  pointsForDay,
+  weatherName,
+  type Garment,
+  type Weather,
+  type Wish,
+} from "@/lib/weatherfit";
+
+export function Logo() {
+  return (
+    <span className="logo">
+      <span className="logo-mark" aria-hidden="true">
+        <svg viewBox="0 0 32 32" fill="none">
+          <path
+            d="M16 3.5c1.1 7.1 5.4 11.4 12.5 12.5-7.1 1.1-11.4 5.4-12.5 12.5C14.9 21.4 10.6 17.1 3.5 16 10.6 14.9 14.9 10.6 16 3.5Z"
+            stroke="currentColor"
+            strokeWidth="1.35"
+          />
+          <path
+            d="M16 9.5v13m-6.5-6.5h13"
+            stroke="currentColor"
+            strokeWidth="1.2"
+            strokeLinecap="round"
+          />
+          <circle cx="16" cy="16" r="2.1" fill="currentColor" />
+        </svg>
+      </span>
+      <span>
+        <strong>衣境</strong>
+        <span className="brand-word">weatherfit</span>
+      </span>
+    </span>
+  );
+}
+
+export function WeatherIcon({
+  code,
+  size = 20,
+}: {
+  code: number;
+  size?: number;
+}) {
+  const Icon =
+    code === 0
+      ? Sun
+      : code <= 2
+        ? CloudSun
+        : code === 3
+          ? Cloud
+          : code <= 48
+            ? CloudFog
+            : code <= 57
+              ? CloudDrizzle
+              : [71, 73, 75, 77, 85, 86].includes(code)
+                ? CloudSnow
+                : code >= 95
+                  ? CloudLightning
+                  : CloudRain;
+  return <Icon size={size} strokeWidth={1.55} aria-hidden="true" />;
+}
+
+export function WeatherPanel({
+  weather,
+  locationName,
+  day,
+  loading,
+  onCity,
+}: {
+  weather: Weather;
+  locationName: string;
+  day: string;
+  loading: boolean;
+  onCity: () => void;
+}) {
+  const range =
+    weather.days.find(({ date }) => date === day) ?? weather.days[0];
+  return (
+    <section
+      className="weather-panel"
+      aria-label="今日天气"
+      aria-busy={loading}
+    >
+      <div className="weather-top">
+        <h2>今日天气</h2>
+        <button className="location-link" onClick={onCity}>
+          <span className="location-name" title={locationName}>
+            {locationName}
+          </span>
+          <ArrowDownRight size={15} />
+        </button>
+      </div>
+      <div className="weather-current">
+        <div>
+          <div className="degree">
+            {Math.round(weather.current.temperature)}
+            <span>°</span>
+          </div>
+          <p>
+            {weatherName(weather.current.code)}
+            <span className="weather-divider">·</span>体感{" "}
+            {Math.round(weather.current.feels)}°
+          </p>
+        </div>
+        <div className="weather-art">
+          <WeatherIcon code={weather.current.code} size={71} />
+        </div>
+      </div>
+      <div className="weather-facts">
+        <span>
+          {Math.round(range.low)}° / {Math.round(range.high)}°
+        </span>
+        <span>
+          <Wind size={15} />
+          {Math.round(weather.current.wind)} km/h
+        </span>
+        <span>
+          <Droplets size={14} />
+          {Math.round(weather.current.humidity)}%
+        </span>
+      </div>
+      <div className="weather-hours" aria-label="分时预报">
+        {pointsForDay(weather, day).map((point) => (
+          <div key={point.time}>
+            <span>{point.time.slice(11, 16)}</span>
+            <WeatherIcon code={point.code} size={19} />
+            <strong>{Math.round(point.temperature)}°</strong>
+          </div>
+        ))}
+      </div>
+      <p className="weather-source">
+        <span
+          className={
+            weather.source === "open-meteo" ? "live-dot" : "sample-dot"
+          }
+        />
+        {loading ? (
+          "正在更新天气"
+        ) : weather.source === "open-meteo" ? (
+          <>
+            上游更新时间 {weather.current.time.slice(11, 16)} ·{" "}
+            <a href="https://open-meteo.com/" target="_blank" rel="noreferrer">
+              Open-Meteo
+            </a>
+          </>
+        ) : (
+          "示例天气 · 实况暂不可用"
+        )}
+      </p>
+    </section>
+  );
+}
+
+export function Dialog({
+  title,
+  children,
+  onClose,
+}: {
+  title: string;
+  children: ReactNode;
+  onClose: () => void;
+}) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const id = useId();
+  useEffect(() => {
+    ref.current?.showModal();
+  }, []);
+  return (
+    <dialog
+      ref={ref}
+      className="dialog"
+      aria-labelledby={id}
+      onCancel={(event) => {
+        event.preventDefault();
+        onClose();
+      }}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) onClose();
+      }}
+    >
+      <div className="dialog-body">
+        <div className="dialog-head">
+          <h2 id={id}>{title}</h2>
+          <button
+            className="icon-button"
+            type="button"
+            onClick={onClose}
+            aria-label="关闭"
+          >
+            <X size={20} />
+          </button>
+        </div>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+
+export function GarmentPhoto({
+  image,
+  name,
+}: {
+  image?: string;
+  name: string;
+}) {
+  const [failedImage, setFailedImage] = useState("");
+  return image && failedImage !== image ? (
+    <img
+      src={image}
+      alt={name}
+      loading="lazy"
+      onError={() => setFailedImage(image)}
+    />
+  ) : (
+    <Shirt
+      size={42}
+      strokeWidth={1.15}
+      className="no-photo"
+      aria-hidden="true"
+    />
+  );
+}
+
+export function OutfitItem({
+  item,
+  locked,
+  onOpen,
+  onLock,
+}: {
+  item: Garment;
+  locked: boolean;
+  onOpen: () => void;
+  onLock: () => void;
+}) {
+  return (
+    <article className="garment-card">
+      <button
+        className="garment-target"
+        onClick={onOpen}
+        aria-label={`查看${item.name}`}
+      >
+        <span className="garment-photo">
+          <GarmentPhoto image={item.image} name={item.name} />
+        </span>
+        <span className="garment-text">
+          <small>{item.category}</small>
+          <strong>{item.name}</strong>
+        </span>
+      </button>
+      <button
+        className={`photo-action ${locked ? "photo-action-active" : ""}`}
+        onClick={onLock}
+        aria-label={`${locked ? "解锁" : "锁定"}${item.name}`}
+        aria-pressed={locked}
+      >
+        <LockKeyhole size={15} />
+      </button>
+    </article>
+  );
+}
+
+export function WishCard({
+  item,
+  onRemove,
+  onOwned,
+  onCompare,
+}: {
+  item: Wish;
+  onRemove: () => void;
+  onOwned: () => void;
+  onCompare: () => void;
+}) {
+  return (
+    <article className="wish-card">
+      <div className="wish-photo">
+        <GarmentPhoto image={item.image} name={item.name} />
+      </div>
+      <div className="wish-content">
+        <small>
+          {item.market}
+          {item.isSearch ? " · 搜索收藏" : " · 商品链接"}
+        </small>
+        <h3>{item.name}</h3>
+        <span>{item.category}</span>
+        <div className="wish-actions">
+          <a
+            target="_blank"
+            rel="noreferrer"
+            className="text-button"
+            href={item.url}
+          >
+            {item.isSearch ? "打开搜索" : "打开商品"}
+            <ExternalLink size={14} />
+          </a>
+          {!item.isSearch && (
+            <>
+              <button className="text-button" onClick={onCompare}>
+                先试搭
+              </button>
+              <button className="text-button" onClick={onOwned}>
+                加入衣橱
+              </button>
+            </>
+          )}
+          <button
+            className="icon-button"
+            onClick={onRemove}
+            aria-label={`移除${item.name}`}
+          >
+            <Heart size={17} fill="currentColor" />
+          </button>
+        </div>
+      </div>
+    </article>
+  );
+}
+
+export function EmptyState({
+  icon,
+  title,
+  children,
+}: {
+  icon: ReactNode;
+  title: string;
+  children?: ReactNode;
+}) {
+  return (
+    <div className="empty-state">
+      <span>{icon}</span>
+      <h3>{title}</h3>
+      {children}
+    </div>
+  );
+}
+
+export async function readImage(file: File) {
+  if (
+    !["image/jpeg", "image/png", "image/webp"].includes(file.type) ||
+    file.size > 8_000_000
+  )
+    throw new Error("请选择 8 MB 以下的 JPG、PNG 或 WebP 图片。");
+  const bitmap = await createImageBitmap(file);
+  const canvas = document.createElement("canvas");
+  const scale = Math.min(1, 900 / Math.max(bitmap.width, bitmap.height));
+  canvas.width = Math.round(bitmap.width * scale);
+  canvas.height = Math.round(bitmap.height * scale);
+  canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+  bitmap.close();
+  return canvas.toDataURL("image/webp", 0.81);
+}
+
+export function PhotoInput({
+  image,
+  onChange,
+  text = "上传单品照片",
+}: {
+  image?: string;
+  onChange: (image: string) => void;
+  text?: string;
+}) {
+  const [error, setError] = useState("");
+  return (
+    <div>
+      <label className={`upload-box ${image ? "has-image" : ""}`}>
+        {image ? <img src={image} alt="已选照片" /> : <ImagePlus size={24} />}
+        <span>
+          {image ? "更换照片" : text}
+          <small>JPG、PNG、WebP · 8 MB 以内</small>
+        </span>
+        <input
+          aria-label={text}
+          type="file"
+          accept="image/jpeg,image/png,image/webp"
+          onChange={async (event) => {
+            const file = event.target.files?.[0];
+            if (!file) return;
+            try {
+              onChange(await readImage(file));
+              setError("");
+            } catch (error) {
+              setError(
+                error instanceof Error
+                  ? error.message
+                  : "读取失败，请重新选择照片。",
+              );
+            }
+          }}
+        />
+      </label>
+      {error && (
+        <p className="form-error" role="alert">
+          {error}
+        </p>
+      )}
+    </div>
+  );
+}

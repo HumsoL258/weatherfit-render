@@ -3,6 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "postinstall": "npm ci --prefix workbench --include=dev && npm run --prefix workbench build",
     "start": "node --env-file-if-exists=.env.standalone server/standalone.mjs",
     "test": "node --test tests/*.test.mjs",
     "db:generate": "node scripts/generate-migration.mjs",

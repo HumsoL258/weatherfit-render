@@ -82,6 +82,9 @@ for (const entry of await readdir(frontend, { recursive: true, withFileTypes: tr
   assets[key] = { type: mime[extname(file)] || 'application/octet-stream', body: (await readFile(file)).toString('base64') };
 }
 const app = createApp(assets);
+const workbench = process.env.WEATHERFIT_WORKBENCH === '1'
+  ? await (await import('../workbench/render-app.mjs')).prepareWorkbench()
+  : null;
 const server = http.createServer(async (req, res) => {
   try {
     const requestOrigin = origins.get(req.headers.host);
@@ -90,6 +93,17 @@ const server = http.createServer(async (req, res) => {
       return;
     }
     const url = new URL(requestOrigin.origin + req.url);
+    if (workbench && (url.pathname === '/' || url.pathname.startsWith('/_next/') ||
+        url.pathname.startsWith('/fashion/') || url.pathname.startsWith('/api/workbench/'))) {
+      res.setHeader('X-Frame-Options', 'DENY');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Referrer-Policy', 'same-origin');
+      res.setHeader('X-WeatherFit-Version', 'workbench-1');
+      if (requestOrigin.protocol === 'https:') res.setHeader('Strict-Transport-Security', 'max-age=31536000');
+      await workbench(req, res);
+      return;
+    }
+    if (workbench && url.pathname === '/legacy') url.pathname = '/index.html';
     const headers = new Headers();
     for (const [key, value] of Object.entries(req.headers)) {
       if (value !== undefined && !key.startsWith('oai-authenticated-')) headers.set(key, value);

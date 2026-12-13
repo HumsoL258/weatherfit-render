@@ -1,15 +1,15 @@
 'use strict';
 
-const shell = 'weatherfit-shell-v3';
+const shell = 'weatherfit-shell-v4';
 const paths = [
-  '/', '/index.html', '/offline.js', '/icons.js', '/app.js', '/auth.js', '/weather-plan.js',
+  '/index.html', '/offline.js', '/icons.js', '/app.js', '/auth.js', '/weather-plan.js',
   '/ai.js', '/products.js', '/modeling.js', '/fit.js', '/model-preview.js', '/style.css', '/auth.css', '/weather-plan.css',
   '/ai.css', '/products.css', '/wardrobe-insights.js', '/wardrobe-insights.css', '/modeling.css', '/fit.css', '/embedded.css', '/assets/favicon.svg',
   '/assets/thumbnail-placeholder.svg'
 ];
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(shell).then(cache => cache.addAll(paths)));
+  event.waitUntil(caches.open(shell).then(cache => cache.addAll(paths)).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', event => {
@@ -24,7 +24,8 @@ self.addEventListener('activate', event => {
 self.addEventListener('fetch', event => {
   const request = event.request;
   const url = new URL(request.url);
-  if (url.origin !== self.location.origin || request.method !== 'GET' || !paths.includes(url.pathname)) return;
+  const cachePath = url.pathname === '/legacy' ? '/index.html' : url.pathname;
+  if (url.origin !== self.location.origin || request.method !== 'GET' || !paths.includes(cachePath)) return;
   event.respondWith((async () => {
     const cache = await caches.open(shell);
     const controller = new AbortController();
@@ -36,6 +37,6 @@ self.addEventListener('fetch', event => {
     } catch {
       // A trusted, precached application shell can render the saved data.
     } finally { clearTimeout(timeout); }
-    return await cache.match(url.pathname) || Response.error();
+    return await cache.match(cachePath) || Response.error();
   })());
 });
