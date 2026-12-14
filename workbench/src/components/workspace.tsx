@@ -1,6 +1,12 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import {
+  interpret,
+  stylistContext,
+  validateAdvice,
+  type Advice,
+} from "@/lib/stylist";
 import { fetchForecast } from "@/lib/open-meteo";
 import { readWorkspace, writeWorkspace } from "@/lib/browser-storage";
 import {
@@ -43,6 +49,7 @@ import {
   defaultPreferences,
   localDate,
   localIntent,
+  parseProductLink,
   markets,
   occasions,
   sampleWeather,
@@ -165,7 +172,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
   const [lastQuery, setLastQuery] = useState("");
   const [busy, setBusy] = useState(false);
   const [intent, setIntent] = useState<Intent>(localIntent(""));
-  const [source, setSource] = useState<"shuai" | "rules">("rules");
+  const [answer, setAnswer] = useState<{ key: string; advice: Advice }>();
   const [revision, setRevision] = useState(0);
   const [locked, setLocked] = useState<string[]>([]);
   const [comparison, setComparison] = useState<Garment[]>();
@@ -173,7 +180,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
   const [filter, setFilter] = useState<Category | "全部">("全部");
   const [scheduleDate, setScheduleDate] = useState(initialDay);
   const [shopOpen, setShopOpen] = useState(false);
-  const [shopQuery, setShopQuery] = useState("");
+
   const [shopDismissed, setShopDismissed] = useState(false);
   const requestRef = useRef<AbortController | null>(null);
   const outfitRef = useRef<HTMLElement>(null);
@@ -273,38 +280,32 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
   );
   const targetDay = intent.dayOffset ? localDate(intent.dayOffset) : day;
   const away = data.travel?.date === day ? data.travel : undefined;
-  const outfit = useMemo(() => {
-    const garments =
-      away && targetDay === day
-        ? data.wardrobe.filter((item) => away.ids.includes(item.id))
-        : data.wardrobe;
-    return buildOutfit({
-      garments,
+  function inputsFor(next: Intent, previous?: Garment[], pins = locked) {
+    const date = next.dayOffset ? localDate(next.dayOffset) : day;
+    return {
+      garments:
+        away && date === day
+          ? data.wardrobe.filter((item) => away.ids.includes(item.id))
+          : data.wardrobe,
       weather,
-      date: targetDay,
+      date,
       preferences: data.preferences,
-      intent,
+      intent: next,
       plans: data.plans,
-      locked: [...locked, ...(data.tomorrowPicks[targetDay] ?? [])],
-      current: comparison,
-      revision,
+      locked: [...pins, ...(data.tomorrowPicks[date] ?? [])],
+      current: previous,
       feedback: data.feedback,
-    });
-  }, [
-    data.wardrobe,
-    data.plans,
-    data.preferences,
-    data.feedback,
-    data.tomorrowPicks,
-    weather,
-    targetDay,
-    day,
-    away,
-    intent,
-    locked,
-    comparison,
-    revision,
-  ]);
+    };
+  }
+  const inputs = inputsFor(intent, comparison);
+  const advice =
+    answer && answer.key === JSON.stringify(stylistContext(inputs, data.logs))
+      ? answer.advice
+      : undefined;
+  const outfit = buildOutfit({ ...inputs, revision, selections: advice?.ids });
+  const alternative = outfit.options
+    .flat()
+    .find((item) => item.id === advice?.alternative);
   const planForDay = data.plans
     .filter((plan) => plan.date === scheduleDate)
     .sort((a, b) => a.time.localeCompare(b.time));
@@ -333,13 +334,23 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
           entry.scene === outfit.occasion,
       ),
     );
+  const gap = outfit.missing.find(
+    (category) =>
+      !data.wardrobe.some(
+        (item) => item.available && item.category === category,
+      ),
+  );
   const keyword =
-    shopQuery ||
-    (outfit.missing[0]
-      ? `${outfit.occasion} ${outfit.missing[0]}`
-      : outfit.rain
-        ? "通勤 耐水 平底鞋"
-        : "通勤 百搭 单品");
+    gap === outfit.missing[0] && advice?.keyword
+      ? advice.keyword
+      : [outfit.occasion, gap].join(" ");
+  const products = data.wishes.filter(
+    (wish) =>
+      !wish.isSearch &&
+      wish.category === gap &&
+      (!intent.market || wish.market === intent.market) &&
+      parseProductLink(wish.url)?.market === wish.market,
+  );
   const shoppingPlatforms = intent.market ? [intent.market] : markets;
 
   function navigate(view: Screen) {
@@ -368,61 +379,51 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
     navigate("today");
     setBusy(true);
     setQuery("");
-    setLastQuery(request);
-    setComparison(outfit.items);
-    setRevision(0);
+    const followup =
+      /换|刚才|这套|这件|继续|替代|那件|还是|太厚|太热|太冷/.test(request);
+    const message =
+      followup && lastQuery
+        ? [lastQuery, request].join("。追问：").slice(-500)
+        : request;
+    setLastQuery(message);
+    setAnswer(undefined);
+    const next = interpret(request, intent);
+    const pin = outfit.items.find((item) => item.category === next.lock);
+    const pins = pin ? [...new Set([...locked, pin.id])] : locked;
+    const context = stylistContext(
+      inputsFor(next, outfit.items, pins),
+      data.logs,
+    );
     const controller = new AbortController();
     requestRef.current = controller;
-    let next = localIntent(request);
-    let nextSource: "rules" | "shuai" = "rules";
+    let result: Advice | undefined;
     try {
       const response = await fetch("/api/workbench/assistant", {
         method: "POST",
-        signal: controller.signal,
+        signal: AbortSignal.any([
+          controller.signal,
+          AbortSignal.timeout(35000),
+        ]),
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message: request }),
+        body: JSON.stringify({ message, context }),
       });
       if (response.ok) {
-        const result = await response.json();
-        next = result.intent as Intent;
-        nextSource = result.source === "shuai" ? "shuai" : "rules";
+        const body = await response.json();
+        if (body.source === "shuai")
+          result = validateAdvice(body.advice, context);
       }
     } catch {
-      /* Local intent remains available if the request fails. */
+      // The same candidates remain available for offline recommendations.
     }
     if (controller.signal.aborted) return;
-    const followup = Boolean(
-      next.change || next.lock || (next.shopping && !next.occasion),
-    );
-    if (followup)
-      next = {
-        ...next,
-        occasion: next.occasion ?? intent.occasion,
-        dayOffset: next.dayOffset || intent.dayOffset,
-        outdoor: next.outdoor || intent.outdoor,
-        excludes: [...new Set([...intent.excludes, ...next.excludes])],
-      };
-    if (next.lock) {
-      const item = outfit.items.find((item) => item.category === next.lock);
-      if (item) setLocked((previous) => [...new Set([...previous, item.id])]);
-    }
+    if (result) setAnswer({ key: JSON.stringify(context), advice: result });
+    else setToast("AI 暂时不可用，已使用本地搭配建议");
+    setComparison(outfit.items);
+    setRevision(0);
     setIntent(next);
-    setSource(nextSource);
-    setShopOpen(next.shopping && data.preferences.shopping);
+    setLocked(pins);
+    setShopOpen(false);
     setShopDismissed(false);
-    setShopQuery(
-      next.shopping
-        ? /鞋|乐福/.test(request)
-          ? `${/雨|防水|耐水/.test(request) ? "耐水 " : ""}通勤 平底鞋`
-          : /外套|大衣|风衣/.test(request)
-            ? "通勤 外套"
-            : /裤|下装/.test(request)
-              ? "通勤 直筒裤"
-              : /衬衫|上衣/.test(request)
-                ? "通勤 上衣"
-                : ""
-        : "",
-    );
     setBusy(false);
     if (
       next.change &&
@@ -480,6 +481,8 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
   function selectOccasion(occasion: string) {
     requestRef.current?.abort();
     setBusy(false);
+    setAnswer(undefined);
+    setLastQuery("");
     setComparison(undefined);
     setRevision(0);
     setIntent((previous) => ({
@@ -544,6 +547,8 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
     setBusy(false);
     setIntent({ ...localIntent(""), occasion: look.scene });
     setRevision(0);
+    setAnswer(undefined);
+    setLastQuery("");
     setComparison(undefined);
     setLocked(look.itemIds);
     navigate("today");
@@ -603,9 +608,10 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
   }
 
   const isShoppingVisible =
+    Boolean(gap) &&
     data.preferences.shopping &&
     !shopDismissed &&
-    (shopOpen || (!away && lastQuery && outfit.missing.length > 0));
+    (shopOpen || (!busy && !(away && targetDay === day) && lastQuery && gap));
   const dateText = humanDate(day);
   const close = () => setOverlay(undefined);
 
@@ -728,7 +734,10 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                     <br />
                     怎么穿<span>？</span>
                   </h1>
-                  <p>结合天气和行程，从你的衣橱搭一套。</p>
+                  <p>
+                    提问时，帅 API
+                    会结合衣物标签、天气、日程场合和偏好反馈选衣。
+                  </p>
                   <form
                     className="ask-box"
                     onSubmit={(event: FormEvent<HTMLFormElement>) => {
@@ -747,7 +756,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                     />
                     <button
                       type="submit"
-                      disabled={busy || !query.trim()}
+                      disabled={busy || !query.trim() || weatherLoading}
                       aria-label="发送穿搭问题"
                     >
                       {busy ? (
@@ -761,7 +770,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                     {quickPrompts.map((prompt) => (
                       <button
                         key={prompt}
-                        disabled={busy}
+                        disabled={busy || weatherLoading}
                         onClick={() => void ask(prompt)}
                       >
                         {prompt}
@@ -795,13 +804,17 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                   </h2>
                   <p>
                     {lastQuery
-                      ? `${source === "shuai" ? "AI 助手" : "本地穿搭建议"} · ${lastQuery}`
+                      ? `${advice ? "AI 助手" : "本地穿搭建议"} · ${lastQuery}`
                       : "从你的衣橱挑选 · 示例单品可编辑"}
                   </p>
                 </div>
                 <button
                   className="button secondary"
                   onClick={() => {
+                    if (lastQuery) {
+                      void ask("换一套，保留刚才的场景和偏好");
+                      return;
+                    }
                     setIntent((current) => ({
                       ...current,
                       change: null,
@@ -839,19 +852,53 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                         ))}
                       </select>
                     </label>
-                    {outfit.forecastAvailable && (
-                      <span>
-                        行程最低体感 {Math.round(outfit.temperature)}° 左右
-                      </span>
-                    )}
+                    {weather.source !== "sample" &&
+                      outfit.forecastAvailable && (
+                        <span>
+                          行程最低体感 {Math.round(outfit.temperature)}° 左右
+                        </span>
+                      )}
                     {outfit.rain && <span>有降水时段</span>}
-                    {!outfit.forecastAvailable && (
+                    {(weather.source === "sample" ||
+                      !outfit.forecastAvailable) && (
                       <span>此日期的预报暂不可用</span>
                     )}
                   </div>
                   <div className="outfit-reason">
-                    <p>{outfit.reason}</p>
-                    {outfit.forecastAvailable && <p>{outfit.thermal}</p>}
+                    <p>{advice?.reason ?? outfit.reason}</p>
+                    {advice && (
+                      <p>
+                        <strong>替换建议 · </strong>
+                        {advice.replacement}
+                        {alternative && (
+                          <button
+                            className="text-button"
+                            onClick={() => {
+                              setLocked((ids) => [
+                                ...new Set([
+                                  ...ids,
+                                  ...outfit.items
+                                    .filter(
+                                      (item) =>
+                                        item.category !== alternative.category,
+                                    )
+                                    .map((item) => item.id),
+                                  alternative.id,
+                                ]),
+                              ]);
+                              setAnswer(undefined);
+                              setLastQuery("");
+                              setToast("已换好并锁定这套单品，可逐件解锁");
+                            }}
+                          >
+                            换成{alternative.name} <ArrowRight size={14} />
+                          </button>
+                        )}
+                      </p>
+                    )}
+                    {!advice &&
+                      weather.source !== "sample" &&
+                      outfit.forecastAvailable && <p>{outfit.thermal}</p>}
                   </div>
                   {outfit.items.length > 0 ? (
                     <div className="outfit-grid">
@@ -884,7 +931,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                         ? "随身清单暂缺"
                         : "衣橱暂缺"}
                       ：{outfit.missing.join("、")}
-                      {data.preferences.shopping && (
+                      {gap && data.preferences.shopping && (
                         <button
                           className="text-button"
                           onClick={() => {
@@ -989,6 +1036,22 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                     <X size={19} />
                   </button>
                 </div>
+                {products.length > 0 && (
+                  <div className="market-buttons">
+                    {products.slice(0, 4).map((wish) => (
+                      <a
+                        className="text-button"
+                        key={wish.id}
+                        href={wish.url}
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        待购 · {wish.name}
+                        <ArrowUpRight size={15} />
+                      </a>
+                    ))}
+                  </div>
+                )}
                 <div className="market-buttons">
                   {shoppingPlatforms.map((market) => (
                     <div className="market-row" key={market}>
@@ -1008,7 +1071,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                           saveWish({
                             id: crypto.randomUUID(),
                             name: keyword,
-                            category: outfit.missing[0] ?? "鞋履",
+                            category: gap!,
                             market,
                             url: searchProducts(market, keyword, intent.budget),
                             isSearch: true,

@@ -302,11 +302,13 @@ export function pointsForDay(weather: Weather, date: string) {
 }
 
 export function nearestPoint(points: WeatherPoint[], time: string) {
-  const minutes = (clock: string) => Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5));
+  const minutes = (clock: string) =>
+    Number(clock.slice(0, 2)) * 60 + Number(clock.slice(3, 5));
   const target = minutes(time);
   return points.reduce<WeatherPoint | undefined>((closest, point) => {
     const distance = Math.abs(minutes(point.time.slice(11)) - target);
-    return !closest || distance < Math.abs(minutes(closest.time.slice(11)) - target)
+    return !closest ||
+      distance < Math.abs(minutes(closest.time.slice(11)) - target)
       ? point
       : closest;
   }, undefined);
@@ -406,7 +408,7 @@ export function localIntent(message: string): Intent {
     market: markets.find((market) => message.includes(market)) ?? null,
     change: category(
       message.match(
-        /(?:只换|换一件|换掉|换个|换下|换成|换)([^，。！、]{1,10})/,
+        /(?<!别|不)(?:只换|换一件|换掉|换个|换下|换成|换)([^，。！、]{1,10})/,
       )?.[1] ?? "",
     ),
     lock: category(
@@ -432,6 +434,7 @@ export function buildOutfit({
   locked,
   current,
   revision = 0,
+  selections = [],
   feedback = [],
 }: {
   garments: Garment[];
@@ -443,6 +446,7 @@ export function buildOutfit({
   locked: string[];
   current?: Garment[];
   revision?: number;
+  selections?: string[];
   feedback?: GarmentFeedback[];
 }) {
   const dayPlans = plans
@@ -597,6 +601,7 @@ export function buildOutfit({
     );
   };
   const missing: Category[] = [];
+  const options: Garment[][] = [];
   const items = slots.flatMap((slot) => {
     const available = garments.filter(
       (item) =>
@@ -616,12 +621,15 @@ export function buildOutfit({
           (intent.lock === slot || (intent.change && intent.change !== slot)),
       );
     const candidates = [...available].sort((a, b) => score(b) - score(a));
-    const alternative =
-      intent.change === slot
-        ? candidates.find((item) => item.id !== previous?.id)
-        : undefined;
+    const choices = fixed
+      ? [fixed]
+      : intent.change === slot && candidates.length > 1
+        ? candidates.filter((item) => item.id !== previous?.id)
+        : candidates;
+    if (choices.length) options.push(choices);
     const chosen =
-      fixed ?? alternative ?? candidates[revision % (candidates.length || 1)];
+      choices.find((item) => selections.includes(item.id)) ??
+      choices[revision % (choices.length || 1)];
     if (!chosen) missing.push(slot);
     return chosen ? [chosen] : [];
   });
@@ -662,6 +670,7 @@ export function buildOutfit({
   });
   return {
     items,
+    options,
     missing,
     segments,
     occasion,
