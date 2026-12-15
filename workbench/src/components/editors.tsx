@@ -474,6 +474,17 @@ export function TryOnEditor({
   const [selected, setSelected] = useState(candidates[0]?.id ?? "");
   const [person, setPerson] = useState<string>();
   const [result, setResult] = useState<string>();
+  const [portrait, setPortrait] = useState<string>();
+  const [background, setBackground] = useState("");
+  const [style, setStyle] = useState("");
+  const [messages, setMessages] = useState<string[]>([]);
+  function restart() {
+    setPortrait(undefined);
+    setMessages([]);
+    setBackground("");
+    setStyle("");
+  }
+  useEffect(() => () => { if (portrait) URL.revokeObjectURL(portrait); }, [portrait]);
   const [configured, setConfigured] = useState<boolean>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -483,7 +494,7 @@ export function TryOnEditor({
   );
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/workbench/try-on", { signal: controller.signal })
+    fetch("/api/workbench/studio", { signal: controller.signal })
       .then((response) => response.json())
       .then((value) => setConfigured(value.configured === true))
       .catch(() => undefined);
@@ -495,26 +506,39 @@ export function TryOnEditor({
     },
     [result],
   );
-  async function generate() {
-    if (!person || !item?.image || busy) return;
+  async function generate(photo: boolean) {
+    if (!person || !item?.image || busy || (photo && !result)) return;
     setBusy(true);
     setError("");
     try {
       const form = new FormData();
-      const [own, clothing] = await Promise.all([
-        fetch(person).then((response) => response.blob()),
-        fetch(item.image).then((response) => response.blob()),
-      ]);
-      form.append("person", own, "person.webp");
-      form.append("garment", clothing, "garment.webp");
-      form.append("category", item.category === "下装" ? "bottoms" : "tops");
-      const response = await fetch("/api/workbench/try-on", {
-        method: "POST",
-        body: form,
+      async function attach(name:string, url:string) {
+        const response=await fetch(url);
+        if(!response.ok) throw Error("图片读取失败");
+        form.append(name, await response.blob(), name+".jpg");
+      }
+      form.set("mode",photo?"portrait":"views");
+      if(photo && result) {
+        await attach("views",result);
+        if(portrait) await attach("previous",portrait);
+        form.set("background",background);
+        form.set("style",style);
+      } else {
+        await Promise.all([attach("person",person),attach("garment",item.image)]);
+      }
+      const response = await fetch("/api/workbench/studio", {
+        method:"POST", headers:{"X-WeatherFit-Studio":"1"}, body:form,
       });
-      if (!response.ok)
-        throw new Error((await response.json()).error ?? "无法生成试穿图");
-      setResult(URL.createObjectURL(await response.blob()));
+      if (!response.ok) throw Error((await response.json().catch(()=>null))?.error || "生成失败，请稍后再试");
+      const url=URL.createObjectURL(await response.blob());
+      if(photo) {
+        setPortrait(url);
+        setMessages(prev=>[...prev.slice(-4),[background,style].filter(Boolean).join(" · ")]);
+        setStyle("");
+      } else {
+        restart();
+        setResult(url);
+      }
     } catch (cause) {
       setError(
         cause instanceof Error ? cause.message : "生成失败，请稍后再试。",
@@ -524,7 +548,7 @@ export function TryOnEditor({
     }
   }
   return (
-    <Dialog title="试衣预览" onClose={onClose}>
+    <Dialog title="AI 真人试衣间" onClose={onClose}>
       <div className="editor-form">
         <label>
           选择单品
@@ -534,7 +558,7 @@ export function TryOnEditor({
             disabled={busy || !candidates.length}
             onChange={(event) => {
               setSelected(event.target.value);
-              setResult(undefined);
+              setResult(undefined); restart(); setError("");
             }}
           >
             {!candidates.length && (
@@ -547,15 +571,15 @@ export function TryOnEditor({
             ))}
           </select>
         </label>
-        <PhotoInput
+        <fieldset disabled={busy} style={{border:0,padding:0,margin:0}}><PhotoInput
           image={person}
           onChange={(value) => {
             setPerson(value);
-            setResult(undefined);
+            setResult(undefined); restart(); setError("");
           }}
           text="上传本人正面全身照"
         />
-        {sizeReference.length > 0 && (
+        </fieldset>{sizeReference.length > 0 && (
           <div className="trial-measurements">
             <strong>我的参考尺寸</strong>
             <dl>
@@ -578,15 +602,13 @@ export function TryOnEditor({
               <small>所选单品</small>
             </div>
             <div>
-              {result ? (
-                <img src={result} alt="AI 试穿结果" />
-              ) : person ? (
+              {person ? (
                 <img src={person} alt="本人原照" />
               ) : (
                 <ScanLine size={38} strokeWidth={1.1} />
               )}
               <small>
-                {result ? "AI 生成效果" : person ? "本人原照" : "等待上传"}
+                {person ? "本人原照" : "等待上传"}
               </small>
             </div>
           </div>
@@ -594,27 +616,40 @@ export function TryOnEditor({
         <p className="form-note">
           {configured === false
             ? "试衣服务尚未连接。你可以先查看本人照片及所选单品。"
-            : "点击生成后，衣境会提交本次照片。生成图可用于参考搭配效果。"}
+            : "请使用已授权的成人照片。生成时照片与单品将交由帅 API 处理。侧面和背面由 AI 推测，不能用于判断尺码。"}
         </p>
-        {error && (
-          <p className="form-error" role="alert">
-            {error}
-          </p>
-        )}
         <div className="dialog-footer">
           <button
             className="button primary"
             disabled={!configured || !person || !item || busy}
-            onClick={generate}
+            onClick={() => generate(false)}
           >
             {busy ? (
               <LoaderCircle className="spin" size={17} />
             ) : (
               <Upload size={17} />
             )}{" "}
-            {busy ? "正在生成…" : "生成试穿图"}
+            {busy ? "正在生成…" : "生成试穿三视图"}
           </button>
         </div>
+        {result && <>
+          <strong>正面 · 侧面 · 背面</strong>
+          <img src={result} style={{width:"100%",borderRadius:12}} alt="试穿三视图" />
+          <a href={result} download="衣境-三视图.jpg">保存三视图</a>
+          <h3>AI 照片创作</h3>
+          <div role="log">{messages.map((m,i)=><p key={i}>{m}</p>)}</div>
+          {portrait && <>
+            <img src={portrait} style={{width:"100%",borderRadius:12}} alt="AI 创作照片" />
+            <a href={portrait} download="衣境-写真.jpg">保存照片</a>
+            <button className="button secondary" disabled={busy} onClick={restart}>从三视图重做</button>
+          </>}
+          <label>自定义背景<input disabled={busy} maxLength={120} placeholder="例如，清晨的海边" value={background} onChange={e=>setBackground(e.target.value)}/></label>
+          <label>和摄影助手聊聊<textarea disabled={busy} maxLength={500} placeholder="保留这套穿搭，拍一张暖色胶片风的全身照，镜头拉远一些" value={style} onChange={e=>setStyle(e.target.value)}/></label>
+          <button className="button primary" disabled={busy||!(style.trim()||background.trim())} onClick={()=>generate(true)}>
+            {busy?"正在生成…":portrait?"发送并调整照片":"发送并生成照片"}
+          </button>
+        </>}
+        {error && <p className="form-error" role="alert">{error}</p>}
       </div>
     </Dialog>
   );

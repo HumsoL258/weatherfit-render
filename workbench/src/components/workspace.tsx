@@ -994,12 +994,13 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                         <ChevronRight size={15} />
                       </button>
                     )}
-                    <button
+                    <button className="button primary" onClick={() => setOverlay({ kind: "try-on" })}>AI 真人试衣间</button>
+                      <button
                       className="button secondary"
                       onClick={() => setOverlay({ kind: "fitting" })}
                       disabled={!outfit.items.length}
                     >
-                      <ScanLine size={17} /> 看上身效果
+                      <ScanLine size={17} /> 尺码参考
                     </button>
                     <button
                       className="button primary"
@@ -1891,7 +1892,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
       {overlay?.kind === "try-on" && (
         <TryOnEditor
           key={outfit.items.map((item) => item.id).join("-")}
-          items={outfit.items}
+          items={[...outfit.items, ...data.wardrobe.filter(g=>!outfit.items.some(i=>i.id===g.id))]}
           measurements={data.preferences.measurements}
           onClose={close}
         />
