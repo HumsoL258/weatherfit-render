@@ -7,7 +7,7 @@ const limits = new Map<string, number[]>();
 let active = 0;
 
 export function GET() {
-  return Response.json({configured: !!process.env.SHUAI_API_KEY, model: model()});
+  return Response.json({configured: !!(process.env.SHUAI_IMAGE_API_KEY || process.env.SHUAI_API_KEY), separateImageKey: !!process.env.SHUAI_IMAGE_API_KEY, model: model()});
 }
 
 async function photo(value: FormDataEntryValue | null) {
@@ -22,7 +22,7 @@ async function photo(value: FormDataEntryValue | null) {
 }
 
 export async function POST(request: Request) {
-  const key = process.env.SHUAI_API_KEY;
+  const key = process.env.SHUAI_IMAGE_API_KEY || process.env.SHUAI_API_KEY;
   if (!key) return fail("尚未配置试衣图像服务",503);
   const size = Number(request.headers.get("content-length"));
   if (!size || size > 12500000) return fail("请缩小图片后再试",413);
@@ -62,7 +62,12 @@ export async function POST(request: Request) {
     });
     if (!response.ok) {
       const code = response.status;
-      return fail(code===429?"图像服务繁忙，请稍后再试":code===403||code===401?"图像模型未获授权，请检查服务配置":code===400?"图像服务未接受素材或参数，请更换照片后重试":"图像服务暂不可用，请稍后再试",502);
+      const message = String((await response.json().catch(()=>null))?.error?.message || "")
+      if (/no available channel|no channel|无可用渠道|分组|group|model_not_found|not allowed to access/i.test(message))
+        return fail("当前帅 API 令牌没有可用的图像生成渠道，请配置图像生成分组令牌",503);
+      if (/quota|balance|余额|额度/i.test(message)) return fail("图像服务额度不足",503);
+      if (code===404 || code===405) return fail("当前渠道不支持参考图编辑",502);
+      return fail(code===429?"图像服务繁忙，请稍后再试":code===403||code===401?"图像模型未获授权，请检查服务配置":code===400?"图像服务未接受素材或参数，请更换照片后重试":"图像服务暂不可用（"+code+"），请稍后再试",502);
     }
     const data = (await response.json()).data?.[0];
     let bytes: Buffer;
@@ -84,3 +89,4 @@ export async function POST(request: Request) {
     return submitted?fail("图像生成超时或服务未返回有效图片",502):fail("请上传有效的 JPG、PNG 或 WebP 照片，每张不超过 6 MB",400);
   } finally { active--; }
 }
+
