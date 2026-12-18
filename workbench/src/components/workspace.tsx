@@ -76,6 +76,8 @@ import {
   OutfitItem,
   WeatherPanel,
   WishCard,
+  ProductPhoto,
+  wishImages,
 } from "./ui";
 import { GarmentEditor, PlanEditor, TryOnEditor, WishEditor } from "./editors";
 import { AlbumImport } from "./album-import";
@@ -1498,7 +1500,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                   <WishCard
                     key={item.id}
                     item={item}
-                    onCompare={() => setOverlay({ kind: "compare", item })}
+                    onCompare={(item) => setOverlay({ kind: "compare", item })}
                     onRemove={() =>
                       setData((previous) => ({
                         ...previous,
@@ -1507,7 +1509,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                         ),
                       }))
                     }
-                    onOwned={() =>
+                    onOwned={(item) =>
                       setOverlay({
                         kind: "garment",
                         fromWish: item.id,
@@ -2008,6 +2010,12 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
             </section>
             <section>
               <h3>加入待购单品</h3>
+              {overlay.item.image && (
+                <ProductPhoto
+                  name={overlay.item.name}
+                  images={wishImages(overlay.item)}
+                />
+              )}
               {(
                 overlay.item.trial ??
                 outfit.items

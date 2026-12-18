@@ -1,11 +1,16 @@
 "use client";
 
-import { useQuotes } from "./offer-panel";
+import { useQuotes } from "./use-quotes";
+import { createPortal } from "react-dom";
 import { productUrl } from "@/lib/shopping";
 import catalog from "../../shared/offers.json";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   ArrowDownRight,
+  ChevronLeft,
+  ChevronRight,
+  ImageOff,
+  Maximize2,
   Cloud,
   CloudDrizzle,
   CloudFog,
@@ -180,11 +185,13 @@ export function Dialog({
   children,
   onClose,
   wide,
+  onStep,
 }: {
   title: string;
   children: ReactNode;
   onClose: () => void;
   wide?: boolean;
+  onStep?: (direction: number) => void;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
   const id = useId();
@@ -196,7 +203,18 @@ export function Dialog({
       ref={ref}
       className={wide ? "dialog dialog-wide" : "dialog"}
       aria-labelledby={id}
+      onKeyDown={
+        onStep
+          ? (event) => {
+              if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+                event.preventDefault();
+                onStep(event.key === "ArrowLeft" ? -1 : 1);
+              }
+            }
+          : undefined
+      }
       onCancel={(event) => {
+        event.stopPropagation();
         event.preventDefault();
         onClose();
       }}
@@ -235,6 +253,7 @@ export function GarmentPhoto({
       src={image}
       alt={name}
       loading="lazy"
+      referrerPolicy="no-referrer"
       onError={() => setFailedImage(image)}
     />
   ) : (
@@ -285,6 +304,121 @@ export function OutfitItem({
   );
 }
 
+export function wishImages(item: Wish, checked?: string[]) {
+  if (item.isSearch) return [];
+  const gallery =
+    checked ??
+    catalog.items.find((o) => productUrl(o) === item.url)?.images ??
+    [];
+  // Keep a personal photo first. Older saved items only have a product URL.
+  if (!item.image || (item.checked && gallery.length)) return gallery;
+  return [...new Set([item.image, ...gallery])];
+}
+
+export function ProductPhoto({
+  name,
+  images,
+  compact = false,
+}: {
+  name: string;
+  images: string[];
+  compact?: boolean;
+}) {
+  const [failed, setFailed] = useState<string[]>([]);
+  const [active, setActive] = useState<string>();
+  const available = images.filter((src) => !failed.includes(src));
+  const index = Math.max(0, available.indexOf(active ?? ""));
+  const current = available[index];
+  const move = (by: number) =>
+    setActive(available[(index + by + available.length) % available.length]);
+  const error = (src: string) =>
+    setFailed((prev) => (prev.includes(src) ? prev : [...prev, src]));
+  const gallery = available.length > 1;
+  if (!current)
+    return (
+      <span
+        className="product-photo unavailable"
+        role="img"
+        aria-label="暂无商品参考图"
+      >
+        <ImageOff size={22} />
+        {!compact && "图片暂不可用，可去商品页查看"}
+      </span>
+    );
+  return (
+    <>
+      <button
+        className="product-photo"
+        type="button"
+        aria-haspopup="dialog"
+        aria-label={"查看商品大图 " + name}
+        onClick={() => setActive(available[0])}
+      >
+        <img
+          key={available[0]}
+          src={available[0]}
+          alt={name + " 商品参考图"}
+          loading="lazy"
+          referrerPolicy="no-referrer"
+          onError={() => error(available[0])}
+        />
+        {!compact && (
+          <span className="photo-count">
+            <Maximize2 size={13} />
+            {gallery ? available.length + " 张" : "查看大图"}
+          </span>
+        )}
+      </button>
+      {active &&
+        createPortal(
+          <Dialog
+            title={name}
+            onClose={() => setActive(undefined)}
+            wide
+            onStep={gallery ? move : undefined}
+          >
+            <div className="product-gallery">
+              <img
+                key={current}
+                src={current}
+                alt={name + " 参考图 " + (index + 1)}
+                referrerPolicy="no-referrer"
+                onError={() => error(current)}
+              />
+              <div>
+                {gallery && (
+                  <button
+                    className="icon-button"
+                    type="button"
+                    onClick={() => move(-1)}
+                    aria-label="上一张"
+                  >
+                    <ChevronLeft />
+                  </button>
+                )}
+                <span aria-live="polite">
+                  商品参考图
+                  {gallery && " · " + (index + 1) + " / " + available.length}
+                </span>
+                {gallery && (
+                  <button
+                    className="icon-button"
+                    type="button"
+                    onClick={() => move(1)}
+                    aria-label="下一张"
+                  >
+                    <ChevronRight />
+                  </button>
+                )}
+              </div>
+            </div>
+          </Dialog>,
+          document.body,
+        )}
+    </>
+  );
+}
+
 export function WishCard({
   item,
   onRemove,
@@ -293,19 +427,25 @@ export function WishCard({
 }: {
   item: Wish;
   onRemove: () => void;
-  onOwned: () => void;
-  onCompare: () => void;
+  onOwned: (wish: Wish) => void;
+  onCompare: (wish: Wish) => void;
 }) {
   const source = item.checked
     ? catalog.items.find((o) => productUrl(o) === item.url)
     : undefined;
   const { rows, loading } = useQuotes(source ? [source.id] : []);
+  const images = wishImages(item, rows[0]?.images);
+  const withPhoto = { ...item, image: images[0] };
   const price = rows[0]?.price;
   const missing = !!item.checked && !price;
   return (
     <article className="wish-card">
       <div className="wish-photo">
-        <GarmentPhoto image={item.image} name={item.name} />
+        {images.length ? (
+          <ProductPhoto name={item.name} images={images} />
+        ) : (
+          <GarmentPhoto name={item.name} />
+        )}
       </div>
       <div className="wish-content">
         <small>
@@ -341,10 +481,16 @@ export function WishCard({
           )}
           {!item.isSearch && (
             <>
-              <button className="text-button" onClick={onCompare}>
+              <button
+                className="text-button"
+                onClick={() => onCompare(withPhoto)}
+              >
                 先试搭
               </button>
-              <button className="text-button" onClick={onOwned}>
+              <button
+                className="text-button"
+                onClick={() => onOwned(withPhoto)}
+              >
                 加入衣橱
               </button>
             </>
@@ -409,7 +555,11 @@ export function PhotoInput({
   return (
     <div>
       <label className={`upload-box ${image ? "has-image" : ""}`}>
-        {image ? <img src={image} alt="已选照片" /> : <ImagePlus size={24} />}
+        {image ? (
+          <img src={image} alt="已选照片" referrerPolicy="no-referrer" />
+        ) : (
+          <ImagePlus size={24} />
+        )}
         <span>
           {image ? "更换照片" : text}
           <small>JPG、PNG、WebP · 8 MB 以内</small>

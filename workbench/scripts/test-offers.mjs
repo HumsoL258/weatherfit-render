@@ -96,6 +96,30 @@ assert.ok(
     ),
 );
 assert.deepEqual(trialLooks({ ...outfit, missing: ["鞋履"] }, "外套", []), []);
+const { jdGallery } = await import("../src/lib/product-images.ts");
+const main =
+  '<img id="spec-img" src="//img11.360buyimg.com/n4/s114x114_jfs/t1/front.jpg">';
+const side = '<img src="https://img10.360buyimg.com/n4/jfs/t1/side.jpg">';
+const gallery =
+  main +
+  '<div id="spec-list"><ul>' +
+  main +
+  side +
+  "</ul></div>" +
+  side.replace("side", "advert");
+assert.deepEqual(jdGallery(gallery), [
+  "https://img11.360buyimg.com/n1/s720x720_jfs/t1/front.jpg",
+  "https://img10.360buyimg.com/n1/s720x720_jfs/t1/side.jpg",
+]);
+for (const invalid of [
+  side,
+  main.replace("spec-img", "related"),
+  main.replace("360buyimg.com", "360buyimg.com.example.org"),
+  main.replace("front.jpg", "../invalid.svg"),
+  main.replace("src=", "data-src="),
+]) {
+  assert.deepEqual(jdGallery(invalid), []);
+}
 const rows = catalog.items;
 assert.equal(new Set(rows.map((o) => o.id)).size, rows.length);
 for (const o of rows) {
@@ -104,6 +128,13 @@ for (const o of rows) {
     /^https:\/\/item\.jd\.com\/product\/[\w-]+\.html$/,
   );
   assert.ok(o.price > 0);
+  assert.ok(o.images.length > 0 && o.images.length <= 3);
+  assert.equal(new Set(o.images).size, o.images.length);
+  for (const image of o.images)
+    assert.match(
+      image,
+      /^https:\/\/img\d+\.360buyimg\.com\/n1\/s720x720_jfs\/[\w/-]+\.(?:png|webp|jpe?g)$/i,
+    );
   const html =
     "<title>" +
     o.match.join(" ") +
@@ -131,6 +162,10 @@ if (process.argv.includes("--live")) {
             q === null ? "unavailable or changed" : "check failed",
           );
         else {
+          if (q.images?.length !== o.images.length) {
+            console.warn(o.name, "gallery changed. Review the product photos.");
+            return;
+          }
           ok++;
           if (q.price !== o.price) console.warn(o.name, "updated", q.price);
         }

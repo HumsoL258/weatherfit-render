@@ -1,3 +1,6 @@
+import { jdGallery } from "@/lib/product-images";
+import { productUrl } from "@/lib/shopping";
+import catalog from "../../../../../shared/offers.json";
 import { parseProductLink } from "@/lib/weatherfit";
 
 const imageDomains = [
@@ -51,6 +54,13 @@ export async function POST(request: Request) {
       { error: "请填写京东、淘宝、天猫或拼多多的 HTTPS 链接" },
       { status: 400 },
     );
+  const known = catalog.items.find((item) => productUrl(item) === link.url);
+  if (known)
+    return Response.json({
+      ...link,
+      title: known.name,
+      image: known.images[0],
+    });
   try {
     const signal = AbortSignal.timeout(6500);
     let address = link.url;
@@ -75,9 +85,18 @@ export async function POST(request: Request) {
         break;
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
+      const jd = new URL(address).hostname === "item.jd.com";
       let html = "";
       try {
-        while (html.length < 140_000 && !html.includes("</head>")) {
+        while (html.length < (jd ? 400_000 : 140_000)) {
+          if (
+            jd
+              ? /<img\b[^>]{0,1500}\sid=["']spec-img["'][^>]{0,1500}>/i.test(
+                  html,
+                )
+              : html.includes("</head>")
+          )
+            break;
           const result = await reader.read();
           if (result.done) break;
           html += decoder.decode(result.value, { stream: true });
@@ -95,9 +114,25 @@ export async function POST(request: Request) {
         const name = parts.property ?? parts.name;
         if (name && parts.content) meta.set(name.toLowerCase(), parts.content);
       }
-      const title = (meta.get("og:title") ?? "").slice(0, 80);
-      const image = safeImage(meta.get("og:image") ?? "", address);
-      if (title && image) return Response.json({ ...link, title, image });
+      const main = jd ? jdGallery(html)[0] : undefined;
+      const image =
+        main ??
+        [
+          "og:image:secure_url",
+          "og:image",
+          "twitter:image",
+          "twitter:image:src",
+        ]
+          .map((key) => safeImage(meta.get(key) ?? "", address))
+          .find(Boolean);
+      if (image) {
+        const title = (
+          meta.get("og:title") ??
+          meta.get("twitter:title") ??
+          clean(html.match(/<title[^>]*>([^<]{1,500})<\/title>/i)?.[1] ?? "")
+        ).slice(0, 80);
+        return Response.json({ ...link, title, image });
+      }
       break;
     }
   } catch {
@@ -105,6 +140,6 @@ export async function POST(request: Request) {
   }
   return Response.json({
     ...link,
-    message: "商品页未开放预览，可填写名称并上传图片。",
+    message: "暂时读不到商品图，可上传商品页截图并填写名称。",
   });
 }

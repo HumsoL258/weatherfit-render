@@ -1,3 +1,4 @@
+import { jdGallery } from "./product-images";
 import catalog from "../../shared/offers.json";
 import { productUrl, type Offer, type Quote } from "./shopping";
 
@@ -13,7 +14,15 @@ export function readQuote(o: Offer, html: string): Quote | null | undefined {
     )?.[1],
   );
   if (!(price > 0 && price < 100000)) return null;
-  return { id: o.id, price, checked: new Date().toISOString() };
+  // Other shots in the same gallery may be different colour variants.
+  const gallery = jdGallery(html);
+  const images = o.images.filter((src) => gallery.includes(src));
+  return {
+    id: o.id,
+    price,
+    checked: new Date().toISOString(),
+    images: images.length ? images : undefined,
+  };
 }
 
 export async function fetchQuote(o: Offer): Promise<Quote | null | undefined> {

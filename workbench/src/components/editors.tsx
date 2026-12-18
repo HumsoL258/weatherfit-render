@@ -374,7 +374,8 @@ export function WishEditor({
       if (!response.ok) throw new Error();
       const result = await response.json();
       if (result.title) setName(result.title);
-      if (result.image) setImage(result.image);
+      if (result.image)
+        setImage((prev) => (prev?.startsWith("data:") ? prev : result.image));
       setNotice(result.message ?? "已识别商品，请确认名称、照片和类别。");
     } catch {
       setNotice("暂时无法读取商品信息，可填写名称后保存链接。");
@@ -405,9 +406,15 @@ export function WishEditor({
           <div className="joined-input">
             <input
               value={link}
+              readOnly={busy}
               onChange={(event) => {
                 setLink(event.target.value);
-                setMarket(undefined);
+                if (market) {
+                  if (image?.startsWith("https:")) setImage(undefined);
+                  setName("");
+                  setNotice("");
+                  setMarket(undefined);
+                }
               }}
               placeholder="粘贴商品链接或分享文案"
               maxLength={2000}
@@ -436,7 +443,7 @@ export function WishEditor({
         <PhotoInput
           image={image}
           onChange={setImage}
-          text="上传商品照片（可选）"
+          text="上传商品照片或截图（可选）"
         />
         <label>
           商品名称

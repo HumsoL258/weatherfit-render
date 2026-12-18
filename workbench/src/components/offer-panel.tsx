@@ -1,7 +1,9 @@
 "use client";
 
 import "./offers.css";
-import { useEffect, useState } from "react";
+import { useState } from "react";
+import { ProductPhoto } from "./ui";
+import { useQuotes } from "./use-quotes";
 import { ArrowUpRight, Heart, X, ShoppingBag, Check, Copy } from "lucide-react";
 import {
   categories,
@@ -20,7 +22,6 @@ import {
   productUrl,
   rankOffers,
   trialLooks,
-  type Quote,
   type ShopRequest,
 } from "@/lib/shopping";
 
@@ -37,30 +38,6 @@ interface Props {
   saveOriginal: () => void;
   dismiss: () => void;
   notice: (s: string) => void;
-}
-export function useQuotes(ids: string[]) {
-  const query = ids.map((id) => "id=" + encodeURIComponent(id)).join("&");
-  const [state, setState] = useState<{ query: string; rows: Quote[] }>();
-  const [attempt, refresh] = useState(0);
-  useEffect(() => {
-    if (!query) return;
-    const abort = new AbortController();
-    setState(undefined);
-    fetch("/api/workbench/offers?" + query, {
-      signal: AbortSignal.any([abort.signal, AbortSignal.timeout(7000)]),
-    })
-      .then(async (res) => (res.ok ? ((await res.json()) as Quote[]) : []))
-      .catch(() => [])
-      .then((rows) => {
-        if (!abort.signal.aborted) setState({ query, rows });
-      });
-    return () => abort.abort();
-  }, [query, attempt]);
-  return {
-    rows: state?.query === query ? state.rows : [],
-    loading: !!query && state?.query !== query,
-    retry: () => refresh((n) => n + 1),
-  };
 }
 export function OfferPanel({
   request: r,
@@ -95,7 +72,9 @@ export function OfferPanel({
   const offers = ranked
     .flatMap((o) => {
       const q = rows.find((q) => q.id === o.id);
-      return q && q.price <= (r.budget ?? Infinity) ? [{ ...o, ...q }] : [];
+      return q && q.price <= (r.budget ?? Infinity)
+        ? [{ ...o, ...q, images: q.images ?? o.images }]
+        : [];
     })
     .slice(0, 3);
   const selected = offers.find((o) => o.id === trial);
@@ -266,6 +245,7 @@ export function OfferPanel({
                       <X size={14} />
                     </button>
                   </div>
+                  <ProductPhoto name={o.name} images={o.images} />
                   <h3>{o.name}</h3>
                   <p>{offerReason(o)}</p>
                   <div className="offer-price">
@@ -316,6 +296,7 @@ export function OfferPanel({
                         url,
                         category,
                         name: o.name,
+                        image: o.images[0],
                         market: "京东",
                         price: o.price,
                         color: o.color,
@@ -348,7 +329,12 @@ export function OfferPanel({
                   </div>
                 ))}
                 <div className="preview-new">
-                  <ShoppingBag size={19} />
+                  <ProductPhoto
+                    key={selected.id}
+                    name={selected.name}
+                    images={selected.images}
+                    compact
+                  />
                   <small>待选 · {selected.name}</small>
                 </div>
               </div>
@@ -371,7 +357,7 @@ export function OfferPanel({
             </div>
           )}
           <small>
-            按商品页参考价筛选，颜色、尺码、运费、库存与送达时间请在京东确认。
+            图片和参考价来自京东商品页，颜色、尺码、运费、库存与送达时间请在京东确认。
             {outfit.items.some((g) => g.image?.startsWith("/fashion/"))
               ? "含示例衣物。"
               : ""}

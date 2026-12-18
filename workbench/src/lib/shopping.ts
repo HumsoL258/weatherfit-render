@@ -14,6 +14,7 @@ export type Quote = {
   price: number;
   checked: string;
   snapshot?: boolean;
+  images?: string[];
 };
 export const productUrl = (offer: Offer) =>
   "https://item.jd.com/product/" + offer.id + ".html";
