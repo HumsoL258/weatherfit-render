@@ -12,7 +12,9 @@ export function interpret(message: string, previous: Intent) {
   const followUp =
     next.change ||
     next.lock ||
-    /换|更|刚才|这套|这件|继续|替代|那件|还是|太厚|太热|太冷/.test(message);
+    /换|更|刚才|这套|这件|继续|替代|那件|还是|太厚|太热|太冷|预算|只看|以内|以下|不买|链接/.test(
+      message,
+    );
   if (!next.occasion && (followUp || !/今天|明天|后天/.test(message)))
     next.occasion = previous.occasion;
   if (followUp) {
@@ -22,6 +24,15 @@ export function interpret(message: string, previous: Intent) {
   }
   const days = message.match(/([1-4一二三四])天后/)?.[1];
   if (days) next.dayOffset = Number(days) || "一二三四".indexOf(days) + 1;
+  const weekday = message.match(/下(?:个)?(?:周|星期)([一二三四五六日天末]?)/);
+  const today = new Date(localDate()).getUTCDay() || 7;
+  if (weekday) {
+    const target =
+      "一二三四五六日".indexOf(
+        weekday[1].replace("天", "日").replace("末", "六"),
+      ) + 1;
+    next.dayOffset = 7 - today + target;
+  } else if (message.includes("周末")) next.dayOffset = Math.max(0, 6 - today);
   return next;
 }
 
@@ -89,7 +100,8 @@ export function stylistContext(inputs: Inputs, logs: WearLog[]) {
     previous: current?.map(({ name, category }) => ({ name, category })),
     slots,
     missing: look.missing,
-    shopping: preferences.shopping && look.missing.length > 0,
+    shopping:
+      preferences.shopping && intent.shopping && look.missing.length > 0,
   };
 }
 

@@ -49,11 +49,8 @@ import {
   defaultPreferences,
   localDate,
   localIntent,
-  parseProductLink,
-  markets,
   occasions,
   sampleWeather,
-  searchProducts,
   seedGarments,
   weatherLocationKey,
   weatherName,
@@ -82,6 +79,8 @@ import {
 } from "./ui";
 import { GarmentEditor, PlanEditor, TryOnEditor, WishEditor } from "./editors";
 import { AlbumImport } from "./album-import";
+import { OfferPanel } from "./offer-panel";
+import { initialShop, parseShop } from "@/lib/shopping";
 import { FitPreview } from "./fit-preview";
 import { Insights, PackingEditor } from "./wardrobe-tools";
 import {
@@ -99,7 +98,7 @@ const screens = [
 ] as const;
 type Screen = (typeof screens)[number]["id"] | "insights";
 type Overlay =
-  | { kind: "garment"; item?: Garment }
+  | { kind: "garment"; item?: Garment; fromWish?: string }
   | { kind: "plan"; item?: Plan }
   | { kind: "compare"; item: Wish }
   | { kind: "feedback"; items: Garment[]; scene: Occasion }
@@ -135,7 +134,12 @@ const emptyData: Data = {
   looks: [],
   tomorrowPicks: {},
 };
-const quickPrompts = ["通勤怎么穿", "晚上见客户", "明天户外出行"];
+const quickPrompts = [
+  "通勤怎么穿",
+  "晚上见客户",
+  "明天户外出行",
+  "下周面试，想买件外套，预算300元",
+];
 const stateKey = "weatherfit-web:v1";
 
 function fixScreen(hash: string): Screen {
@@ -179,8 +183,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
   const [wardrobeSearch, setWardrobeSearch] = useState("");
   const [filter, setFilter] = useState<Category | "全部">("全部");
   const [scheduleDate, setScheduleDate] = useState(initialDay);
-  const [shopOpen, setShopOpen] = useState(false);
-
+  const [shop, setShop] = useState(initialShop);
   const [shopDismissed, setShopDismissed] = useState(false);
   const requestRef = useRef<AbortController | null>(null);
   const outfitRef = useRef<HTMLElement>(null);
@@ -340,19 +343,6 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
         (item) => item.available && item.category === category,
       ),
   );
-  const keyword =
-    gap === outfit.missing[0] && advice?.keyword
-      ? advice.keyword
-      : [outfit.occasion, gap].join(" ");
-  const products = data.wishes.filter(
-    (wish) =>
-      !wish.isSearch &&
-      wish.category === gap &&
-      (!intent.market || wish.market === intent.market) &&
-      parseProductLink(wish.url)?.market === wish.market,
-  );
-  const shoppingPlatforms = intent.market ? [intent.market] : markets;
-
   function navigate(view: Screen) {
     if (view !== screen || location.hash !== `#${view}`) location.hash = view;
     setScreen(view);
@@ -385,9 +375,27 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
       followup && lastQuery
         ? [lastQuery, request].join("。追问：").slice(-500)
         : request;
+    const shopping = parseShop(request, shop);
+    setShop(data.preferences.shopping ? shopping : initialShop);
+    if (shopping.open && !shopping.blocked) setShopDismissed(false);
+    if (shopping.blocked) setShopDismissed(true);
     setLastQuery(message);
-    setAnswer(undefined);
     const next = interpret(request, intent);
+    next.shopping = !shopping.blocked && shopping.open;
+    if (
+      !next.lock &&
+      (!localIntent(request).occasion || next.occasion === intent.occasion) &&
+      data.preferences.shopping &&
+      shopping.open &&
+      shop.open &&
+      /只看|预算|以内|以下|换个颜色|男款|女款|只要/.test(request) &&
+      !/今天|下周|明天|后天/.test(request)
+    ) {
+      setBusy(false);
+      focusOutfit();
+      return;
+    }
+    setAnswer(undefined);
     const pin = outfit.items.find((item) => item.category === next.lock);
     const pins = pin ? [...new Set([...locked, pin.id])] : locked;
     const context = stylistContext(
@@ -417,13 +425,13 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
     }
     if (controller.signal.aborted) return;
     if (result) setAnswer({ key: JSON.stringify(context), advice: result });
-    else setToast("AI 暂时不可用，已使用本地搭配建议");
+    else if (!shopping.open && !shopping.blocked)
+      setToast("AI 暂时不可用，已使用本地搭配建议");
     setComparison(outfit.items);
     setRevision(0);
     setIntent(next);
     setLocked(pins);
-    setShopOpen(false);
-    setShopDismissed(false);
+
     setBusy(false);
     if (
       next.change &&
@@ -444,7 +452,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
   }
 
   function markWorn() {
-    if (outfit.date !== day) {
+    if (outfit.date !== day || shop.later) {
       setToast("当天到来后可记录实穿。");
       return;
     }
@@ -483,6 +491,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
     setBusy(false);
     setAnswer(undefined);
     setLastQuery("");
+    setShop(initialShop);
     setComparison(undefined);
     setRevision(0);
     setIntent((previous) => ({
@@ -549,6 +558,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
     setRevision(0);
     setAnswer(undefined);
     setLastQuery("");
+    setShop(initialShop);
     setComparison(undefined);
     setLocked(look.itemIds);
     navigate("today");
@@ -580,6 +590,10 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
   }
 
   function saveWish(wish: Wish) {
+    if (data.wardrobe.some((item) => item.sourceUrl === wish.url)) {
+      setToast("这件商品已经在你的衣橱里。");
+      return;
+    }
     if (data.wishes.some((item) => item.url === wish.url)) {
       setToast("这条链接已在待购清单中。");
       return;
@@ -607,11 +621,20 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
     setToast("已记录今天的体感");
   }
 
-  const isShoppingVisible =
-    Boolean(gap) &&
+  const canShop =
     data.preferences.shopping &&
+    !shop.blocked &&
+    !busy &&
+    !(away && targetDay === day) &&
+    outfit.items.length > 0;
+  const isShoppingVisible =
+    canShop &&
     !shopDismissed &&
-    (shopOpen || (!busy && !(away && targetDay === day) && lastQuery && gap));
+    (shop.open || (shop.later && data.preferences.autoGap && !!gap));
+  const original =
+    overlay?.kind === "compare"
+      ? (overlay.item.companions ?? outfit.items.map((g) => g.name))
+      : [];
   const dateText = humanDate(day);
   const close = () => setOverlay(undefined);
 
@@ -735,8 +758,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                     怎么穿<span>？</span>
                   </h1>
                   <p>
-                    提问时，帅 API
-                    会结合衣物标签、天气、日程场合和偏好反馈选衣。
+                    我们会结合衣物标签、天气、日程场合和偏好为您提供穿搭建议。
                   </p>
                   <form
                     className="ask-box"
@@ -767,16 +789,24 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                     </button>
                   </form>
                   <div className="quick-prompts" aria-label="快捷提问">
-                    {quickPrompts.map((prompt) => (
-                      <button
-                        key={prompt}
-                        disabled={busy || weatherLoading}
-                        onClick={() => void ask(prompt)}
-                      >
-                        {prompt}
-                        <ArrowUpRight size={12} />
-                      </button>
-                    ))}
+                    {quickPrompts
+                      .filter(
+                        (prompt) =>
+                          !prompt.includes("买") ||
+                          (data.preferences.shopping &&
+                            !shopDismissed &&
+                            !shop.blocked),
+                      )
+                      .map((prompt) => (
+                        <button
+                          key={prompt}
+                          disabled={busy || weatherLoading}
+                          onClick={() => void ask(prompt)}
+                        >
+                          {prompt}
+                          <ArrowUpRight size={12} />
+                        </button>
+                      ))}
                   </div>
                 </div>
               </section>
@@ -798,9 +828,11 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
               <div className="section-heading">
                 <div>
                   <h2 id="outfit-title">
-                    {outfit.date === day
-                      ? "今日搭配"
-                      : `${humanDate(outfit.date).split("星期")[0]}搭配`}
+                    {shop.later && outfit.date === day
+                      ? "提前试搭 · 参考今日天气"
+                      : outfit.date === day
+                        ? "今日搭配"
+                        : `${humanDate(outfit.date).split("星期")[0]}搭配`}
                   </h2>
                   <p>
                     {lastQuery
@@ -888,6 +920,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                               ]);
                               setAnswer(undefined);
                               setLastQuery("");
+                              setShop(initialShop);
                               setToast("已换好并锁定这套单品，可逐件解锁");
                             }}
                           >
@@ -931,17 +964,6 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                         ? "随身清单暂缺"
                         : "衣橱暂缺"}
                       ：{outfit.missing.join("、")}
-                      {gap && data.preferences.shopping && (
-                        <button
-                          className="text-button"
-                          onClick={() => {
-                            setShopOpen(true);
-                            setShopDismissed(false);
-                          }}
-                        >
-                          查看平台搜索 <ArrowRight size={14} />
-                        </button>
-                      )}
                     </p>
                   )}
                   {outfit.items.length > 0 && (
@@ -994,8 +1016,13 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                         <ChevronRight size={15} />
                       </button>
                     )}
-                    <button className="button primary" onClick={() => setOverlay({ kind: "try-on" })}>AI 真人试衣间</button>
-                      <button
+                    <button
+                      className="button primary"
+                      onClick={() => setOverlay({ kind: "try-on" })}
+                    >
+                      AI 真人试衣间
+                    </button>
+                    <button
                       className="button secondary"
                       onClick={() => setOverlay({ kind: "fitting" })}
                       disabled={!outfit.items.length}
@@ -1004,7 +1031,11 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                     </button>
                     <button
                       className="button primary"
-                      disabled={outfit.date !== day || !outfit.items.length}
+                      disabled={
+                        shop.later ||
+                        outfit.date !== day ||
+                        !outfit.items.length
+                      }
                       onClick={markWorn}
                     >
                       <Check size={17} />{" "}
@@ -1018,73 +1049,49 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
               )}
             </section>
 
-            {isShoppingVisible && (
-              <section className="shopping-strip" aria-label="补充单品">
-                <div className="section-heading">
-                  <div>
-                    <h2>补充单品</h2>
-                    <p>
-                      按「{keyword}」
-                      {intent.budget ? ` · 预算 ¥${intent.budget}` : ""}
-                      查看平台搜索，价格以商品页面为准。
-                    </p>
-                  </div>
+            {isShoppingVisible ? (
+              <OfferPanel
+                request={shop}
+                change={setShop}
+                outfit={outfit}
+                gap={gap}
+                owned={data.wardrobe.filter(
+                  (g) =>
+                    g.available &&
+                    !data.feedback.some(
+                      (f) => f.id === g.id && f.kind === "dislike",
+                    ),
+                )}
+                wishes={data.wishes}
+                notes={data.preferences.styleNotes ?? ""}
+                pins={inputs.locked}
+                save={saveWish}
+                notice={setToast}
+                saveOriginal={() => {
+                  if (!savedLook) saveLook();
+                  setShopDismissed(true);
+                  setShop({ ...shop, open: false });
+                }}
+                dismiss={() => {
+                  setShopDismissed(true);
+                  setShop({ ...shop, open: false });
+                }}
+              />
+            ) : (
+              canShop && (
+                <div className="add-one">
                   <button
-                    className="icon-button"
-                    aria-label="收起购物搜索"
-                    onClick={() => setShopDismissed(true)}
+                    className="choice"
+                    onClick={() => {
+                      setShopDismissed(false);
+                      setShop({ ...shop, open: true });
+                    }}
                   >
-                    <X size={19} />
+                    <Plus size={16} />{" "}
+                    {gap ? "提前准备 · 找" + gap : "提前准备 · 试试加一件"}
                   </button>
                 </div>
-                {products.length > 0 && (
-                  <div className="market-buttons">
-                    {products.slice(0, 4).map((wish) => (
-                      <a
-                        className="text-button"
-                        key={wish.id}
-                        href={wish.url}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        待购 · {wish.name}
-                        <ArrowUpRight size={15} />
-                      </a>
-                    ))}
-                  </div>
-                )}
-                <div className="market-buttons">
-                  {shoppingPlatforms.map((market) => (
-                    <div className="market-row" key={market}>
-                      <a
-                        href={searchProducts(market, keyword, intent.budget)}
-                        target="_blank"
-                        rel="noreferrer"
-                      >
-                        {market}
-                        <ArrowUpRight size={16} />
-                      </a>
-                      <button
-                        className="icon-button"
-                        title="收藏搜索"
-                        aria-label={`收藏${market}搜索`}
-                        onClick={() =>
-                          saveWish({
-                            id: crypto.randomUUID(),
-                            name: keyword,
-                            category: gap!,
-                            market,
-                            url: searchProducts(market, keyword, intent.budget),
-                            isSearch: true,
-                          })
-                        }
-                      >
-                        <Heart size={17} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              </section>
+              )
             )}
 
             <div className="under-grid">
@@ -1365,6 +1372,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                   type="button"
                   className="text-button"
                   onClick={() => {
+                    setShop(initialShop);
                     setIntent({ ...localIntent(""), dayOffset: 1 });
                     setRevision(0);
                     setLocked([]);
@@ -1472,6 +1480,18 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                 <Link2 size={18} /> 导入商品链接
               </button>
             </div>
+            {canShop && !shopDismissed && (
+              <button
+                className="choice"
+                onClick={() => {
+                  setShop({ ...initialShop, open: true });
+                  navigate("today");
+                  focusOutfit();
+                }}
+              >
+                <Plus size={16} /> 用现有搭配找商品
+              </button>
+            )}
             {data.wishes.length ? (
               <div className="wish-grid">
                 {data.wishes.map((item) => (
@@ -1487,34 +1507,30 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                         ),
                       }))
                     }
-                    onOwned={() => {
-                      setData((previous) => ({
-                        ...previous,
-                        wardrobe: [
-                          ...previous.wardrobe,
-                          {
-                            id: crypto.randomUUID(),
-                            name: item.name,
-                            category: item.category,
-                            color: "未标注",
-                            warmth: 2,
-                            style: "简约",
-                            image: item.image,
-                            available: true,
-                          },
-                        ],
-                        wishes: previous.wishes.filter(
-                          (wish) => wish.id !== item.id,
-                        ),
-                      }));
-                      setToast("已加入我的衣橱");
-                    }}
+                    onOwned={() =>
+                      setOverlay({
+                        kind: "garment",
+                        fromWish: item.id,
+                        item: {
+                          id: crypto.randomUUID(),
+                          sourceUrl: item.url,
+                          name: item.name,
+                          category: item.category,
+                          color: item.color || "未标注",
+                          warmth: item.warmth ?? 2,
+                          style: item.style ?? "简约",
+                          image: item.image,
+                          available: true,
+                          addedAt: localDate(),
+                        },
+                      })
+                    }
                   />
                 ))}
               </div>
             ) : (
               <EmptyState icon={<Heart size={31} />} title="还没有待购商品">
-                <p>可导入商品链接，或从穿搭缺口收藏平台搜索。</p>
+                <p>在穿搭里试试加一件，或直接导入商品链接。</p>
                 <button
                   className="button secondary"
                   onClick={() => setOverlay({ kind: "wish" })}
@@ -1614,27 +1630,42 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                 }}
               />
               <div>
-                <h2>缺口购物建议</h2>
-                <p>衣橱有缺口时显示购物平台搜索。</p>
+                <h2>衣橱加一件</h2>
+                <p>急用或明确不买时不推荐。可在搭配页主动查找。</p>
               </div>
-              <button
-                className="switch"
-                type="button"
-                role="switch"
-                aria-label="缺口购物建议"
-                aria-checked={data.preferences.shopping}
-                onClick={() =>
-                  setData((previous) => ({
-                    ...previous,
-                    preferences: {
-                      ...previous.preferences,
-                      shopping: !previous.preferences.shopping,
-                    },
-                  }))
-                }
-              >
-                <span />
-              </button>
+              <div className="choice-row">
+                {["只用衣橱", "询问时推荐", "提前准备且缺件时推荐"].map(
+                  (label, i) => {
+                    const active =
+                      (data.preferences.shopping
+                        ? data.preferences.autoGap
+                          ? 2
+                          : 1
+                        : 0) === i;
+                    return (
+                      <button
+                        key={label}
+                        className={active ? "choice selected" : "choice"}
+                        aria-pressed={active}
+                        onClick={() => {
+                          setShop(initialShop);
+                          setShopDismissed(false);
+                          setData((previous) => ({
+                            ...previous,
+                            preferences: {
+                              ...previous.preferences,
+                              shopping: i > 0,
+                              autoGap: i === 2,
+                            },
+                          }));
+                        }}
+                      >
+                        {label}
+                      </button>
+                    );
+                  },
+                )}
+              </div>
             </section>
             <MeasurementsForm
               value={data.preferences.measurements}
@@ -1841,10 +1872,12 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
       {overlay?.kind === "garment" && (
         <GarmentEditor
           item={overlay.item}
+          fromWish={!!overlay.fromWish}
           onClose={close}
           onSave={(item) => {
             setData((previous) => ({
               ...previous,
+              wishes: previous.wishes.filter((w) => w.id !== overlay.fromWish),
               wardrobe: put(previous.wardrobe, item),
             }));
             close();
@@ -1892,7 +1925,12 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
       {overlay?.kind === "try-on" && (
         <TryOnEditor
           key={outfit.items.map((item) => item.id).join("-")}
-          items={[...outfit.items, ...data.wardrobe.filter(g=>!outfit.items.some(i=>i.id===g.id))]}
+          items={[
+            ...outfit.items,
+            ...data.wardrobe.filter(
+              (g) => !outfit.items.some((i) => i.id === g.id),
+            ),
+          ]}
           measurements={data.preferences.measurements}
           onClose={close}
         />
@@ -1964,26 +2002,27 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
           <div className="compare-grid">
             <section>
               <h3>现有衣橱</h3>
-              {outfit.items.map((item) => (
-                <p key={item.id}>{item.name}</p>
+              {original.map((name, i) => (
+                <p key={i}>{name}</p>
               ))}
             </section>
             <section>
               <h3>加入待购单品</h3>
-              {outfit.items
-                .filter((item) => item.category !== overlay.item.category)
-                .map((item) => (
-                  <p key={item.id}>{item.name}</p>
-                ))}
+              {(
+                overlay.item.trial ??
+                outfit.items
+                  .filter((g) => g.category !== overlay.item.category)
+                  .map((g) => g.name)
+              ).map((name, i) => (
+                <p key={i}>{name}</p>
+              ))}
               <p className="compare-accent">{overlay.item.name}</p>
             </section>
           </div>
           <p className="form-note">
-            {outfit.items.some(
-              (item) => item.category === overlay.item.category,
-            )
-              ? "这件可以替换当前搭配中的同类单品。"
-              : "这件会补进当前搭配。"}{" "}
+            {overlay.item.trial
+              ? "这里保留了收藏时的搭配。"
+              : "这里使用当前搭配。"}
             面料和防护属性请在商品页确认。
           </p>
         </Dialog>

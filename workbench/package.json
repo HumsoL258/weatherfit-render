@@ -8,6 +8,7 @@
     "prebuild": "node scripts/prepare-vision.mjs",
     "build": "next build",
     "start": "next start --hostname 127.0.0.1",
+    "test:offers": "node scripts/test-offers.mjs",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

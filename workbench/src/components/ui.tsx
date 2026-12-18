@@ -1,5 +1,8 @@
 "use client";
 
+import { useQuotes } from "./offer-panel";
+import { productUrl } from "@/lib/shopping";
+import catalog from "../../shared/offers.json";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
   ArrowDownRight,
@@ -293,6 +296,12 @@ export function WishCard({
   onOwned: () => void;
   onCompare: () => void;
 }) {
+  const source = item.checked
+    ? catalog.items.find((o) => productUrl(o) === item.url)
+    : undefined;
+  const { rows, loading } = useQuotes(source ? [source.id] : []);
+  const price = rows[0]?.price;
+  const missing = !!item.checked && !price;
   return (
     <article className="wish-card">
       <div className="wish-photo">
@@ -304,17 +313,32 @@ export function WishCard({
           {item.isSearch ? " · 搜索收藏" : " · 商品链接"}
         </small>
         <h3>{item.name}</h3>
-        <span>{item.category}</span>
+        <span>
+          {item.category}
+          {item.color && " · " + item.color}
+          {item.checked &&
+            (loading
+              ? " · 核对中…"
+              : missing
+                ? " · 暂未核实原款"
+                : " · 参考 ¥" +
+                  price +
+                  (price !== item.price
+                    ? "（收藏时 ¥" + item.price + "）"
+                    : ""))}
+        </span>
         <div className="wish-actions">
-          <a
-            target="_blank"
-            rel="noreferrer"
-            className="text-button"
-            href={item.url}
-          >
-            {item.isSearch ? "打开搜索" : "打开商品"}
-            <ExternalLink size={14} />
-          </a>
+          {!missing && (
+            <a
+              target="_blank"
+              rel="noreferrer"
+              className="text-button"
+              href={item.url}
+            >
+              {item.isSearch ? "打开搜索" : "打开商品"}
+              <ExternalLink size={14} />
+            </a>
+          )}
           {!item.isSearch && (
             <>
               <button className="text-button" onClick={onCompare}>

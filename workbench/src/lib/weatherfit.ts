@@ -97,6 +97,8 @@ export type LookCard = {
 };
 
 export interface Garment {
+  sourceUrl?: string;
+  sizeLabel?: string;
   id: string;
   name: string;
   category: Category;
@@ -124,6 +126,13 @@ export interface Plan {
 }
 
 export interface Wish {
+  color?: string;
+  price?: number;
+  checked?: string;
+  companions?: string[];
+  trial?: string[];
+  warmth?: number;
+  style?: Style;
   id: string;
   name: string;
   market: Market;
@@ -142,6 +151,7 @@ export interface Preferences {
   measurements?: Measurements;
   avatar?: AvatarAppearance;
   shopping: boolean;
+  autoGap?: boolean;
 }
 
 export interface WeatherPoint {
@@ -372,7 +382,7 @@ export interface Intent {
 
 export function localIntent(message: string): Intent {
   const category = (text: string): Category | null => {
-    if (/外套|风衣|大衣/.test(text)) return "外套";
+    if (/外套|风衣|大衣|西装(?!裤)|开衫|夹克/.test(text)) return "外套";
     if (/裤|裙|下装/.test(text)) return "下装";
     if (/鞋/.test(text)) return "鞋履";
     if (/上衣|上装|毛衣|衬衫/.test(text)) return "上装";
@@ -403,7 +413,9 @@ export function localIntent(message: string): Intent {
         ? 1
         : 0,
     outdoor: /户外|骑车|步行|徒步|散步/.test(message),
-    shopping: /购买|买|预算|链接|京东|淘宝|天猫|拼多多/.test(message),
+    shopping:
+      !/不(想|要|打算|用|准备)?买|只用衣橱|别给链接/.test(message) &&
+      /购买|买|预算|链接|京东|淘宝|天猫|拼多多/.test(message),
     budget: budget ? Number(budget[1] || budget[2]) : null,
     market: markets.find((market) => message.includes(market)) ?? null,
     change: category(
@@ -412,8 +424,10 @@ export function localIntent(message: string): Intent {
       )?.[1] ?? "",
     ),
     lock: category(
-      message.match(/([^，。！、]{1,12})(?:保留|别换|不换|保持)/)?.[1] ??
-        message.match(/(?:保留|别换|不换|保持)([^，。！、]{1,12})/)?.[1] ??
+      message.match(/(?:保留|锁定|别换|不换|保持)([^，。！、,]{1,12})/)?.[1] ??
+        message.match(
+          /([^，。！、,]{1,12})(?:保留|锁定|别换|不换|保持)/,
+        )?.[1] ??
         "",
     ),
     excludes: [
