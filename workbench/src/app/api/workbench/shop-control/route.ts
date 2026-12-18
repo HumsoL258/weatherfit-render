@@ -1,0 +1,40 @@
+import { flagOffer, readShopBody } from "@/lib/shop-store";
+import { offerStatus } from "@/lib/offer-policy";
+import catalog from "../../../../../shared/offers.json";
+
+export function GET(req: Request) {
+  const status = offerStatus(
+    new URL(req.url).searchParams.get("client") === "android"
+      ? "android"
+      : "web",
+  );
+  const pilotPercent = Number(process.env.WEATHERFIT_SHOP_PILOT || 0);
+  const pilot =
+    status.enabled &&
+    status.licensed.length >= 2 &&
+    Number.isInteger(pilotPercent) &&
+    pilotPercent >= 0 &&
+    pilotPercent <= 100
+      ? pilotPercent
+      : 0;
+  return Response.json(
+    {
+      ...status,
+      disabled: !status.enabled,
+      pilot,
+      approved: status.licensed,
+      images: status.displayImages,
+    },
+    { headers: { "Cache-Control": "no-store" } },
+  );
+}
+export async function POST(req: Request) {
+  const row = await readShopBody(req, 3);
+  if (
+    row?.type !== "report" ||
+    !catalog.items.some((o) => o.id === row.product)
+  )
+    return Response.json({ error: "暂无法提交，请稍后重试" }, { status: 400 });
+  flagOffer(row.product);
+  return Response.json({ received: true });
+}

@@ -1,5 +1,7 @@
 import { jdGallery } from "@/lib/product-images";
 import { productUrl } from "@/lib/shopping";
+import { offerPolicy } from "@/lib/offer-policy";
+import { productId, sameProduct } from "@/lib/product-key";
 import catalog from "../../../../../shared/offers.json";
 import { parseProductLink } from "@/lib/weatherfit";
 
@@ -54,23 +56,39 @@ export async function POST(request: Request) {
       { error: "请填写京东、淘宝、天猫或拼多多的 HTTPS 链接" },
       { status: 400 },
     );
-  const known = catalog.items.find((item) => productUrl(item) === link.url);
-  if (known)
-    return Response.json({
-      ...link,
-      title: known.name,
-      image: known.images[0],
-    });
+  const client = body?.client === "android" ? "android" : "web";
   try {
     const signal = AbortSignal.timeout(6500);
     let address = link.url;
     for (let hop = 0; hop < 3; hop++) {
+      const policy = offerPolicy(client);
+      const id = productId(address);
+      if (!policy.enabled || (id && policy.blocked.has(id)))
+        return Response.json(
+          { blocked: true, error: "该商品链接已暂停，请换一条链接。" },
+          { status: 410 },
+        );
+      const known = catalog.items.find((item) =>
+        sameProduct(address, productUrl(item)),
+      );
+      if (known) {
+        const details = policy.details.get(known.id);
+        return Response.json({
+          ...link,
+          ...details,
+          url: productUrl(known),
+          market: "京东",
+          title: known.name,
+          image: details?.imageUse !== "none" ? known.images[0] : undefined,
+        });
+      }
       const response = await fetch(address, {
         signal,
         redirect: "manual",
         headers: { Accept: "text/html" },
       });
       if (response.status >= 300 && response.status < 400) {
+        await response.body?.cancel();
         const next = new URL(response.headers.get("location") ?? "", address)
           .href;
         if (!parseProductLink(next)) break;
@@ -131,7 +149,21 @@ export async function POST(request: Request) {
           meta.get("twitter:title") ??
           clean(html.match(/<title[^>]*>([^<]{1,500})<\/title>/i)?.[1] ?? "")
         ).slice(0, 80);
-        return Response.json({ ...link, title, image });
+        // A redirected share URL can resolve to a reviewed product, and a
+        // merchant's no-image restriction must apply to variant links too.
+        const allow =
+          policy.publicImages &&
+          !(id && policy.details.get(id)?.imageUse === "none");
+        return Response.json({
+          ...link,
+          title,
+          image: allow ? image : undefined,
+          imageUse: allow ? "reference" : "none",
+          tryOnAllowed: false,
+          ...(allow
+            ? {}
+            : { message: "保留商品信息，请使用自己有权使用的照片。" }),
+        });
       }
       break;
     }

@@ -53,9 +53,57 @@ for (const message of [
   "别给链接",
   "我不急着买",
   "今天就穿，预算300",
+  "不要了，穿旧的",
+  "算了，先穿自己的衣服就好",
+  "今天就要出门，想买件外套，预算300元",
+  "十分钟后出门，穿什么？",
+  "一会儿就得出门，可以买件外套吗",
+  "急需一件衬衫",
+  "想买西装，预算零元",
 ]) {
-  assert.equal(parseShop(message, req).blocked, true, message);
+  const result = parseShop(message, req);
+  assert.equal(result.blocked, true, message);
+  assert.equal(result.open, false, message);
 }
+const declined = parseShop("不要了，穿旧的", req);
+for (const message of ["换个颜色", "便宜点", "只看黑色", "预算100元", "男款"]) {
+  const follow = parseShop(message, declined);
+  assert.equal(follow.blocked, true, message);
+  assert.equal(follow.open, false, message);
+}
+assert.equal(parseShop("还是想买一件外套", declined).open, true);
+assert.equal(parseShop("不着急用，可以提前买件外套").open, true);
+const deferred = parseShop("现在就要出门，另外周末想买件西装");
+assert.equal(deferred.blocked, true);
+assert.equal(deferred.open, false);
+assert.equal(deferred.deferred, true);
+assert.equal(deferred.kind, "西装");
+for (const [message, budget] of [
+  ["下周面试想买外套，预算一百块", 100],
+  ["预算一百", 100],
+  ["别超过100", 100],
+  ["一百元以内", 100],
+  ["只看２００以内", 200],
+  ["控制在 99.90 元以内", 99.9],
+  ["最高两百五", 250],
+  ["一百零九块", 109],
+  ["预算一百二十三点五元", 123.5],
+  ["预算100到200元", 200],
+]) {
+  const result = parseShop(message, req);
+  assert.equal(result.budget, budget, message);
+  assert.equal(result.open, true, message);
+  assert.equal(result.strict, false, message);
+}
+assert.equal(parseShop("预算不限", req).budget, undefined);
+assert.equal(parseShop("预算几百块", req).strict, true);
+assert.equal(parseShop("下周五见客户，想买件外套").budget, undefined);
+assert.equal(parseShop("下周想买个包，预算300元").category, "配饰");
+assert.equal(parseShop("下周想买个包，预算300元").kind, "包");
+assert.equal(parseShop("帮我买个双肩包").kind, "双肩包");
+assert.equal(parseShop("想买瑜伽垫").strict, true);
+assert.equal(parseShop("想买条牛仔裤").kind, "牛仔裤");
+assert.equal(parseShop("想买件卫衣").category, "上装");
 const second = parseShop("只看200以内，女款，京东", req);
 assert.equal(second.fit, "女");
 assert.equal(second.budget, 200);
@@ -82,6 +130,31 @@ assert.ok(
 assert.ok(rank(parseShop("只看天猫", req)).length === 0);
 assert.ok(rank(parseShop("只看M码有货", req)).length === 0);
 assert.ok(rank(parseShop("包邮，必须周五前到", req)).length === 0);
+for (const message of [
+  "下周面试想买西装，最晚周三送到",
+  "周三之前一定要送到",
+  "含邮费100元内",
+  "快递费也算在内",
+  "只要XL码",
+  "有库存吗",
+  "保证明天拿到",
+]) {
+  const result = parseShop(message, req);
+  assert.equal(result.strict, true, message);
+  assert.ok(result.strictReason, message);
+  assert.equal(rank(result).length, 0, message);
+  assert.equal(parseShop("换个颜色", result).strict, true, message);
+  assert.equal(parseShop("放宽条件", result).strict, false, message);
+}
+const black = parseShop("下周面试想买黑色西装，京东，300元以内");
+const changeColor = parseShop("换个颜色", black);
+assert.equal(changeColor.color, "");
+assert.ok(changeColor.avoid.includes("黑"));
+assert.ok(rank(changeColor).every((o) => !o.color.includes("黑")));
+assert.equal(parseShop("还是黑色吧", changeColor).avoid.includes("黑"), false);
+assert.equal(parseShop("不要黑色", black).blocked, false);
+assert.equal(parseShop("不要黑色", black).open, true);
+assert.equal(parseShop("不要黑色", black).color, "");
 assert.ok(
   rank(parseShop("不要黑色", req)).every((o) => !o.color.includes("黑")),
 );

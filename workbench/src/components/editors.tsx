@@ -30,16 +30,20 @@ import {
   type Style,
   type Wish,
 } from "@/lib/weatherfit";
+import { productId } from "@/lib/product-key";
+import catalog from "../../shared/offers.json";
 import { Dialog, GarmentPhoto, PhotoInput } from "./ui";
 
 export function GarmentEditor({
   fromWish,
+  onReturn,
   item,
   onClose,
   onSave,
   onDelete,
 }: {
   fromWish?: boolean;
+  onReturn?: () => void;
   item?: Garment;
   onClose: () => void;
   onSave: (item: Garment) => void;
@@ -223,6 +227,15 @@ export function GarmentEditor({
           </select>
         </label>
         <div className="dialog-footer">
+          {!fromWish && onReturn && (
+            <button
+              type="button"
+              className="button secondary"
+              onClick={onReturn}
+            >
+              退回待购
+            </button>
+          )}
           {item && !fromWish && (
             <button
               type="button"
@@ -356,6 +369,7 @@ export function WishEditor({
   const [image, setImage] = useState<string>();
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
+  const [blocked, setBlocked] = useState(false);
   async function preview() {
     const product = parseProductLink(link);
     if (!product) {
@@ -371,6 +385,11 @@ export function WishEditor({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ link }),
       });
+      if (response.status === 410) {
+        setBlocked(true);
+        setNotice("这条商品链接已暂停，请更换链接。");
+        return;
+      }
       if (!response.ok) throw new Error();
       const result = await response.json();
       if (result.title) setName(result.title);
@@ -383,19 +402,45 @@ export function WishEditor({
       setBusy(false);
     }
   }
-  function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const product = parseProductLink(link);
     if (!product || !name.trim()) {
       setNotice("请填写有效链接与商品名称。");
       return;
     }
+    const category = new FormData(event.currentTarget).get(
+      "category",
+    ) as Category;
+    const id = productId(product.url);
+    if (blocked || busy) return;
+    if (id && catalog.items.some((o) => o.id === id)) {
+      setBusy(true);
+      try {
+        const r = await fetch("/api/workbench/shop-control", {
+          cache: "no-store",
+          signal: AbortSignal.timeout(5000),
+        });
+        if (!r.ok) throw Error();
+        const policy = await r.json();
+        if (policy.disabled || policy.blocked.includes(id)) {
+          setBlocked(true);
+          setNotice("该商品已暂停，请更换链接。");
+          return;
+        }
+      } catch {
+        setNotice("无法核对原款，请稍后重试。");
+        return;
+      } finally {
+        setBusy(false);
+      }
+    }
     onSave({
       id: crypto.randomUUID(),
       ...product,
       name: name.trim(),
       image,
-      category: new FormData(event.currentTarget).get("category") as Category,
+      category,
     });
   }
   return (
@@ -408,6 +453,7 @@ export function WishEditor({
               value={link}
               readOnly={busy}
               onChange={(event) => {
+                setBlocked(false);
                 setLink(event.target.value);
                 if (market) {
                   if (image?.startsWith("https:")) setImage(undefined);
@@ -474,7 +520,11 @@ export function WishEditor({
           </label>
         </div>
         <div className="dialog-footer">
-          <button className="button primary" type="submit" disabled={busy}>
+          <button
+            className="button primary"
+            type="submit"
+            disabled={busy || blocked}
+          >
             加入待购 <ArrowRight size={17} />
           </button>
         </div>
@@ -493,7 +543,10 @@ export function TryOnEditor({
   onClose: () => void;
 }) {
   const candidates = items.filter(
-    (item) => item.image && ["外套", "上装", "下装"].includes(item.category),
+    (item) =>
+      item.image &&
+      !/^https?:/i.test(item.image) &&
+      ["外套", "上装", "下装"].includes(item.category),
   );
   const [selected, setSelected] = useState(candidates[0]?.id ?? "");
   const [person, setPerson] = useState<string>();

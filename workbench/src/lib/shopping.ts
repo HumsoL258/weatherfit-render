@@ -1,3 +1,5 @@
+import type { OfferDetails } from "./offer-details";
+import { sameProduct } from "./product-key";
 import catalog from "../../shared/offers.json";
 import rules from "../../shared/shopping-rules.json";
 import {
@@ -9,7 +11,7 @@ import {
 } from "./weatherfit";
 
 export type Offer = (typeof catalog.items)[number];
-export type Quote = {
+export type Quote = OfferDetails & {
   id: string;
   price: number;
   checked: string;
@@ -32,6 +34,8 @@ export type ShopRequest = {
   market?: Market;
   avoid: string[];
   strict: boolean;
+  strictReason?: string;
+  deferred?: boolean;
   formal: boolean;
 };
 export const initialShop: ShopRequest = {
@@ -46,70 +50,165 @@ export const initialShop: ShopRequest = {
   formal: false,
 };
 
-export function parseShop(message: string, old = initialShop): ShopRequest {
+// Translate only a monetary token. Dates, quantities and clothing sizes must stay intact.
+function yuan(token: string) {
+  const [whole, fraction] = token
+    .replace(
+      /[零〇一二两三四五六七八九]/g,
+      (s) => "001223456789"["零〇一二两三四五六七八九".indexOf(s)],
+    )
+    .split(/[.点]/);
+  const units: Record<string, number> = {
+    十: 10,
+    百: 100,
+    千: 1000,
+    万: 10000,
+  };
+  let result = 0;
+  let pending = "";
+  let lastUnit = 1;
+  for (const c of whole) {
+    const unit = units[c];
+    if (!unit) {
+      pending += c;
+      continue;
+    }
+    result += Number(pending || 1) * unit;
+    lastUnit = unit;
+    pending = "";
+  }
+  // 一百五 and 一百零五 mean different amounts.
+  const short = pending.length === 1 && lastUnit >= 100;
+  result += Number(pending) * (short ? lastUnit / 10 : 1);
+  return result + Number("0." + (fraction ?? "0"));
+}
+
+export function parseShop(input: string, old = initialShop): ShopRequest {
+  const message = input.normalize("NFKC").replace(/\s/g, "");
   const has = (pattern: string) => new RegExp(pattern).test(message);
   const later = has(rules.later);
   const urgent = new RegExp(rules.urgent).test(
-    message.replace(/不急用|不着急|不赶时间/g, ""),
+    message.replace(new RegExp(rules.notUrgent, "g"), ""),
   );
-  const blocked = urgent || has(rules.deny);
+  const preferred = message.replace(new RegExp(rules.avoid, "g"), "");
+  const denied = new RegExp(rules.deny).test(preferred);
+  // A price range contributes its upper endpoint. Never exceed another, lower ceiling.
+  const money = message.replace(new RegExp(rules.budgetRange, "g"), "$1元");
+  const amounts = Array.from(
+    money.matchAll(new RegExp(rules.budget, "g")),
+    (m) => yuan(m[1] ?? m[2]),
+  );
+  const limit = amounts.length ? Math.min(...amounts) : undefined;
+  const unconstrained = has(rules.anyBudget) && limit === undefined;
+  const requested = has(rules.want) || limit !== undefined;
+  const hardText = message.replace(new RegExp(rules.waive, "g"), "");
+  const checks = [
+    [rules.shipping, "配送时限", /送达|到货|配送/],
+    [rules.freight, "含运费总价", /运费|邮费|快递费|包邮/],
+    [rules.stock, "尺码和库存", /尺码|有货|现货/],
+    [rules.hard, "指定商品属性", null],
+  ] as const;
+  const current = checks.filter(([pattern]) =>
+    new RegExp(pattern).test(hardText),
+  );
   const follow =
-    has(rules.follow) && !/今天|明天|后天|新对话|下周|重新开始/.test(message);
+    has(rules.follow) ||
+    current.length ||
+    has(rules.changeColor) ||
+    has(rules.anyColor) ||
+    ((old.open || old.later) && requested) ||
+    has(rules.relax) ||
+    has(rules.waive);
   const prior =
-    follow ||
-    (old.later &&
-      !/今天|明天|后天|新对话|下周|重新开始/.test(message) &&
-      has(rules.want))
+    follow && (!has(rules.newTime) || (current.length && !requested))
       ? old
       : initialShop;
-  const amount = message.match(rules.budget);
-  const budget = /不限预算|预算不限/.test(message)
-    ? undefined
-    : amount
-      ? Number(amount[1] ?? amount[2])
-      : prior.budget;
-  // A request to keep the existing trousers must not become a request to buy trousers.
-  const target = message
-    .split(/[，。；,！]/)
+  const budget = unconstrained ? undefined : (limit ?? prior.budget);
+  // Declining a sale outweighs all price/colour/platform preferences and all earlier turns.
+  const blocked =
+    urgent ||
+    denied ||
+    budget === 0 ||
+    (old.blocked && !has(rules.resume) && !has(rules.newTime));
+  const deferred = urgent && !denied && has(rules.futurePurchase);
+  const target = preferred
+    .split(/[，。；,！;!]/)
     .filter((s) => !/保留|锁定|别换|不换/.test(s) || /买|添/.test(s))
     .join(" ")
-    .replace(/.*(?:买|添置|添一件)/, "")
-    .replace(new RegExp(rules.avoid, "g"), "");
+    .replace(/.*(?:买|添置|添一件)/, "");
   const key = Object.keys(rules.kinds).find((k) => target.includes(k)) as
     keyof typeof rules.kinds | undefined;
   const category = Object.entries(rules.categories).find(([pattern]) =>
     new RegExp(pattern).test(key ? rules.kinds[key] : target),
   )?.[1] as Category | undefined;
-  const requested = has(rules.want) || amount != null;
-  const avoid = Array.from(
-    message.matchAll(new RegExp(rules.avoid, "g")),
-    (m) => m[1],
-  );
+  const unknown =
+    !category && !key && new RegExp(rules.unmatched).test(preferred);
+  const kind = key
+    ? rules.kinds[key]
+    : unknown
+      ? "其他单品"
+      : category === "配饰" && target.includes("包")
+        ? "包"
+        : category || /不限款|换个款/.test(message)
+          ? ""
+          : prior.kind;
+  const anyColor = has(rules.anyColor);
+  const changeColor = has(rules.changeColor);
   const color = target.match(rules.color)?.[1];
+  const avoid = new Set(prior.avoid);
+  if (anyColor) {
+    for (const a of avoid) if (new RegExp(rules.color).test(a)) avoid.delete(a);
+  }
+  if (changeColor && prior.color) avoid.add(prior.color.replace(/色$/, ""));
+  if (color) avoid.delete(color);
+  for (const m of message.matchAll(new RegExp(rules.avoid, "g")))
+    avoid.add(m[1]);
+  const previous = prior.strict && !has(rules.relax) ? prior.strictReason : "";
+  const waived = message.match(new RegExp(rules.waive, "g"))?.join(" ") ?? "";
+  const needed = checks.filter(
+    (check) =>
+      current.includes(check) ||
+      (previous?.includes(check[1]) && !check[2]?.test(waived)),
+  );
+  const uncertain =
+    !unconstrained &&
+    limit === undefined &&
+    (previous?.includes("预算") ||
+      (has(rules.budgetHint) && !has(rules.keepBudget)));
+  const strictReason =
+    unknown || (previous?.includes("商品类别") && !category)
+      ? "尚未识别商品类别，请先选择单品"
+      : needed.length
+        ? "无法核实" + needed.map(([, label]) => label).join("、")
+        : uncertain
+          ? "没有读懂预算，请填写上限"
+          : "";
   return {
-    blocked: blocked || (prior.blocked && !later && !requested),
+    blocked,
+    deferred,
     later: later || prior.later,
     open: !blocked && (requested || prior.open),
     budget,
-    category: category ?? prior.category,
-    kind: key
-      ? rules.kinds[key]
-      : category || /不限款|换个款/.test(message)
-        ? ""
-        : prior.kind,
-    color:
-      color ?? (/不限颜色|颜色不限|换个颜色/.test(message) ? "" : prior.color),
-    fit: /女[装款士生]/.test(message.replace(new RegExp(rules.avoid, "g"), ""))
+    category: category ?? (unknown ? "配饰" : prior.category),
+    kind,
+    color: anyColor
+      ? ""
+      : (color ?? (changeColor || avoid.has(prior.color) ? "" : prior.color)),
+    fit: /女[装款士生]/.test(preferred)
       ? "女"
-      : /男[装款士生]/.test(message.replace(new RegExp(rules.avoid, "g"), ""))
+      : /男[装款士生]/.test(preferred)
         ? "男"
-        : prior.fit,
+        : /不限款别|不限男女|男女都行/.test(preferred) ||
+            avoid.has(prior.fit + "款")
+          ? ""
+          : prior.fit,
     market: /不限平台|平台不限/.test(message)
       ? undefined
       : (markets.find((m) => message.includes(m)) ?? prior.market),
     formal: /面试|客户|正式|商务/.test(message) || prior.formal,
-    strict: has(rules.hard) || prior.strict,
-    avoid: [...new Set([...prior.avoid, ...avoid])],
+    strict: !!strictReason,
+    strictReason,
+    avoid: [...avoid],
   };
 }
 export function offerCategory(request: ShopRequest, gap?: Category): Category {
@@ -121,6 +220,7 @@ export function rankOffers(
   outfit: Outfit,
   owned: Garment[],
   notes: string,
+  pins: string[] = [],
 ) {
   if (req.blocked || req.strict || (req.market && req.market !== "京东"))
     return [];
@@ -129,28 +229,61 @@ export function rankOffers(
     ...req.avoid,
     ...Array.from(notes.matchAll(new RegExp(rules.avoid, "g")), (m) => m[1]),
   ];
+  const scores = new Map<string, number>();
   const score = (o: Offer) => {
+    const cached = scores.get(o.id);
+    if (cached !== undefined) return cached;
+    const formalFit = /西装|衬衫|西裤|皮鞋/.test(o.kind);
     const occasion = formal
-      ? /西装|衬衫|西裤|皮鞋/.test(o.kind)
-        ? 40
+      ? formalFit
+        ? 1
         : /开衫|风衣/.test(o.kind)
-          ? 18
-          : 0
-      : /开衫|夹克/.test(o.kind)
-        ? 36
-        : 24;
-    const reusable = owned.filter(
-      (g) =>
-        g.category !== category &&
-        (!o.color || /黑|白|灰|米/.test(o.color + g.color)),
-    ).length;
-    return (
-      occasion +
-      Math.min(30, reusable * 6) +
-      (notes.includes(o.kind) ? 12 : 0) +
-      (o.color && notes.includes(o.color) ? 8 : 0) +
-      10 / (1 + o.price / 200)
-    );
+          ? 0.5
+          : 0.17
+      : /运动|户外/.test(outfit.occasion)
+        ? /运动|夹克|风衣/.test(o.kind)
+          ? 1
+          : 0.25
+        : /开衫|夹克|衬衫/.test(o.kind)
+          ? 1
+          : 0.7;
+    const weight = estimatedWarmth(o);
+    const target =
+      category === "外套"
+        ? outfit.temperature < 10
+          ? 3
+          : 2
+        : outfit.temperature < 15
+          ? 2
+          : 1;
+    const weather = Math.max(0, 1 - Math.abs(weight - target) * 0.5);
+    const options = trialLooks(outfit, category, pins, o);
+    const reuse =
+      options.reduce(
+        (sum, group) =>
+          sum + Math.min(1, Math.max(0, compatibility(group, o) / 5)),
+        0,
+      ) / 3;
+    const preference =
+      (notes.includes(o.kind) ? 0.45 : 0) +
+      (o.color && notes.includes(o.color) ? 0.35 : 0) +
+      (/宽松|修身|短款|立领|翻领|直筒/.test(o.name) &&
+      ["宽松", "修身", "短款", "立领", "翻领", "直筒"].some(
+        (f) => notes.includes(f) && o.name.includes(f),
+      )
+        ? 0.2
+        : 0);
+    const info =
+      (o.color ? 0.4 : 0) +
+      (/·/.test(o.name) ? 0.4 : 0) +
+      (o.images.length > 1 ? 0.2 : 0);
+    const value =
+      40 * (occasion * 0.8 + weather * 0.2) +
+      30 * reuse +
+      20 * preference +
+      10 * (0.75 / (1 + o.price / 200) + 0.25 * info);
+    scores.set(o.id, value);
+    return value;
   };
   return catalog.items
     .filter(
@@ -162,7 +295,7 @@ export function rankOffers(
         !avoid.some((a) =>
           (o.name + o.color + o.fit + "款" + o.fit + "装").includes(a),
         ) &&
-        !owned.some((g) => g.sourceUrl === productUrl(o)),
+        !owned.some((g) => sameProduct(g.sourceUrl, productUrl(o))),
     )
     .sort(
       (a, b) =>
@@ -171,20 +304,106 @@ export function rankOffers(
     );
 }
 
-export function trialLooks(outfit: Outfit, category: Category, pins: string[]) {
+export const estimatedWarmth = (o: Offer) =>
+  /大衣|棉服/.test(o.kind)
+    ? 3
+    : /西装|风衣|夹克|开衫|西裤|长裤/.test(o.kind)
+      ? 2
+      : 1;
+export const isExample = (g: Garment) => !!g.image?.startsWith("/fashion/");
+function compatibility(group: Garment[], o: Offer) {
+  const muted = (text: string) => /黑|白|灰|米|驼|燕麦|深蓝/.test(text);
+  let value = 4;
+  for (const g of group) {
+    if (!muted(o.color) && !muted(g.color) && g.color !== o.color) value -= 1.6;
+    if (g.style === "正式")
+      value += /西装|衬衫|西裤|皮鞋/.test(o.kind) ? 0.65 : -0.1;
+    if (g.style === "休闲" && /夹克|开衫|运动鞋/.test(o.kind)) value += 0.8;
+    if (
+      o.category === "外套" &&
+      g.category === "上装" &&
+      g.warmth > estimatedWarmth(o)
+    )
+      value -= 2.5;
+    if (g.category === "上装" && /双排扣/.test(o.name) && g.warmth > 1)
+      value -= 1.1;
+    if (
+      g.category === "下装" &&
+      /宽松/.test(o.name) &&
+      /宽松|阔腿/.test(g.name)
+    )
+      value -= 1.5;
+    if (
+      o.category === "外套" &&
+      g.category === "下装" &&
+      o.color &&
+      g.color !== o.color
+    )
+      value += 0.3;
+  }
+  return value;
+}
+export function trialLooks(
+  outfit: Outfit,
+  category: Category,
+  pins: string[],
+  offer?: Offer,
+) {
   const base = outfit.items.filter((g) => g.category !== category);
-  const complete = outfit.missing.every((c) => c === category);
-  if (!complete) return [];
-  const variants = [base];
+  if (
+    outfit.missing.some((c) => c !== category) ||
+    outfit.items.some((g) => g.category === category && pins.includes(g.id)) ||
+    !base.length
+  )
+    return [];
+  const variants = new Map<string, Garment[]>();
+  const add = (group: Garment[]) => {
+    if (group.some((g) => !g.available)) return;
+    if (offer && compatibility(group, offer) < 1.5) return;
+    if (
+      offer &&
+      offer.category === "外套" &&
+      group.some(
+        (g) => g.category === "上装" && g.warmth > estimatedWarmth(offer),
+      )
+    )
+      return;
+    variants.set(
+      group
+        .map((g) => g.id)
+        .sort()
+        .join("|"),
+      group,
+    );
+  };
+  add(base);
   for (const item of base) {
     if (pins.includes(item.id)) continue;
-    const other = outfit.options
-      .find((group) => group[0]?.category === item.category)
-      ?.find((g) => g.id !== item.id);
-    if (other) variants.push(base.map((g) => (g === item ? other : g)));
-    if (variants.length === 3) break;
+    const alternatives =
+      outfit.options.find((group) => group[0]?.category === item.category) ??
+      [];
+    for (const alt of alternatives.slice(0, 8))
+      if (alt.id !== item.id)
+        add(base.map((g) => (g.id === item.id ? alt : g)));
   }
-  return variants;
+  const groups = [...variants.values()];
+  if (!offer) return groups.slice(0, 3);
+  const chosen: Garment[][] = [];
+  while (chosen.length < 3 && groups.length) {
+    const score = (group: Garment[]) => {
+      const overlap = chosen.length
+        ? Math.max(
+            ...chosen.map((c) => c.filter((g) => group.includes(g)).length),
+          )
+        : 0;
+      return (
+        (group === base ? 20 : 0) + compatibility(group, offer) - overlap * 1.1
+      );
+    };
+    groups.sort((a, b) => score(b) - score(a));
+    chosen.push(groups.shift()!);
+  }
+  return chosen;
 }
 export function offerReason({ kind, name }: Offer) {
   if (name.includes("宽松小西装"))

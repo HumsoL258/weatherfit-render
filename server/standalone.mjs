@@ -98,7 +98,7 @@ const server = http.createServer(async (req, res) => {
       res.setHeader('X-Frame-Options', 'DENY');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Referrer-Policy', 'same-origin');
-      res.setHeader('X-WeatherFit-Version', 'workbench-6');
+      res.setHeader('X-WeatherFit-Version', 'workbench-7');
       if (requestOrigin.protocol === 'https:') res.setHeader('Strict-Transport-Security', 'max-age=31536000');
       await workbench(req, res);
       return;
@@ -127,3 +127,8 @@ const server = http.createServer(async (req, res) => {
   }
 });
 server.listen(port, address, () => console.log(`WeatherFit listening on ${address}:${port}, public origin ${origin.origin}`));
+
+if (workbench && process.env.WEATHERFIT_OFFER_AUDIT_DISABLED !== '1') {
+  const { startOfferAudit } = await import('../workbench/scripts/offer-audit.mjs');
+  startOfferAudit();
+}

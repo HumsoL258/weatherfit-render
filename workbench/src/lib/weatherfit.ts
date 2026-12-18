@@ -98,6 +98,7 @@ export type LookCard = {
 
 export interface Garment {
   sourceUrl?: string;
+  purchase?: Wish;
   sizeLabel?: string;
   id: string;
   name: string;
@@ -131,6 +132,10 @@ export interface Wish {
   checked?: string;
   companions?: string[];
   trial?: string[];
+  trialIds?: string[];
+  chosen?: boolean;
+  sizeLabel?: string;
+  origin?: { session: string; group: "A" | "B" | "baseline"; channel: string };
   warmth?: number;
   style?: Style;
   id: string;
@@ -152,6 +157,7 @@ export interface Preferences {
   avatar?: AvatarAppearance;
   shopping: boolean;
   autoGap?: boolean;
+  shopStudy?: boolean;
 }
 
 export interface WeatherPoint {

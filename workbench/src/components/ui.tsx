@@ -1,5 +1,7 @@
 "use client";
 
+import { sameProduct, productId } from "@/lib/product-key";
+import type { Tracker } from "./shop-study";
 import { useQuotes } from "./use-quotes";
 import { createPortal } from "react-dom";
 import { productUrl } from "@/lib/shopping";
@@ -306,13 +308,9 @@ export function OutfitItem({
 
 export function wishImages(item: Wish, checked?: string[]) {
   if (item.isSearch) return [];
-  const gallery =
-    checked ??
-    catalog.items.find((o) => productUrl(o) === item.url)?.images ??
-    [];
-  // Keep a personal photo first. Older saved items only have a product URL.
-  if (!item.image || (item.checked && gallery.length)) return gallery;
-  return [...new Set([item.image, ...gallery])];
+  if (checked !== undefined)
+    return item.image?.startsWith("data:") ? [item.image, ...checked] : checked;
+  return item.image ? [item.image] : [];
 }
 
 export function ProductPhoto({
@@ -424,20 +422,29 @@ export function WishCard({
   onRemove,
   onOwned,
   onCompare,
+  track,
+  onReplace,
 }: {
   item: Wish;
   onRemove: () => void;
   onOwned: (wish: Wish) => void;
-  onCompare: (wish: Wish) => void;
+  onCompare: (wish: Wish, images: string[]) => void;
+  track: Tracker;
+  onReplace?: (item: Wish) => void;
 }) {
-  const source = item.checked
-    ? catalog.items.find((o) => productUrl(o) === item.url)
+  const source = !item.isSearch
+    ? catalog.items.find((o) => sameProduct(productUrl(o), item.url))
     : undefined;
   const { rows, loading } = useQuotes(source ? [source.id] : []);
-  const images = wishImages(item, rows[0]?.images);
+  const images =
+    source && (!rows[0] || rows[0].imageUse === "none")
+      ? item.image?.startsWith("data:")
+        ? [item.image]
+        : []
+      : wishImages(item, rows[0]?.images);
   const withPhoto = { ...item, image: images[0] };
   const price = rows[0]?.price;
-  const missing = !!item.checked && !price;
+  const missing = !!(item.checked || source) && !price;
   return (
     <article className="wish-card">
       <div className="wish-photo">
@@ -450,9 +457,21 @@ export function WishCard({
       <div className="wish-content">
         <small>
           {item.market}
-          {item.isSearch ? " · 搜索收藏" : " · 商品链接"}
+          {item.isSearch
+            ? " · 搜索收藏"
+            : item.chosen
+              ? " · 已选搭配"
+              : " · 商品链接"}
+          {(rows[0]?.ad || rows[0]?.commission) && " · 广告"}
         </small>
         <h3>{item.name}</h3>
+        {item.chosen && item.trial && (
+          <p className="form-note">搭配 {item.trial.join("、")}</p>
+        )}
+        {rows[0]?.commission && <p>通过此链接购买，衣境可能获得佣金</p>}
+        {source && !item.checked && missing && (
+          <small>{loading ? "核对中…" : "暂未核实原款"}</small>
+        )}
         <span>
           {item.category}
           {item.color && " · " + item.color}
@@ -473,17 +492,26 @@ export function WishCard({
               target="_blank"
               rel="noreferrer"
               className="text-button"
+              onClick={() => {
+                if (item.origin)
+                  track("open", productId(item.url), 0, "", item.origin);
+              }}
               href={item.url}
             >
               {item.isSearch ? "打开搜索" : "打开商品"}
               <ExternalLink size={14} />
             </a>
           )}
+          {missing && !loading && onReplace && (
+            <button className="text-button" onClick={() => onReplace(item)}>
+              找替代款
+            </button>
+          )}
           {!item.isSearch && (
             <>
               <button
                 className="text-button"
-                onClick={() => onCompare(withPhoto)}
+                onClick={() => onCompare(withPhoto, images)}
               >
                 先试搭
               </button>
