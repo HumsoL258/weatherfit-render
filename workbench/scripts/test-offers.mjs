@@ -169,6 +169,17 @@ assert.ok(
     ),
 );
 assert.deepEqual(trialLooks({ ...outfit, missing: ["鞋履"] }, "外套", []), []);
+const personal = {
+  ...outfit,
+  items: outfit.items.map((g) => ({
+    ...g,
+    id: "mine-" + g.id,
+    image: undefined,
+  })),
+};
+const personalTrials = trialLooks(personal, "外套", []);
+assert.equal(personalTrials.length, 1);
+assert.ok(personalTrials.flat().every((g) => g.id.startsWith("mine-")));
 const { jdGallery } = await import("../src/lib/product-images.ts");
 const main =
   '<img id="spec-img" src="//img11.360buyimg.com/n4/s114x114_jfs/t1/front.jpg">';

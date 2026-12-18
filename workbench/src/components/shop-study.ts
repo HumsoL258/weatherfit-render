@@ -149,7 +149,10 @@ export function useStudy(
       .catch(() => sent.current.delete(body));
   };
   useEffect(() => {
-    if (active && origin) track("eligible");
+    if (active && origin) {
+      track("visit");
+      track("eligible");
+    }
   }, [active, origin?.session, origin?.group, origin?.channel]);
   return { track, origin, control, arm };
 }

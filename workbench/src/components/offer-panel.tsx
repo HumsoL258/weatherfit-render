@@ -4,7 +4,7 @@ import "./offers.css";
 import { useState, useEffect } from "react";
 import type { Tracker, Control, Study } from "./shop-study";
 import { sameProduct } from "@/lib/product-key";
-import { ProductPhoto } from "./ui";
+import { ProductPhoto, ProductNumber } from "./ui";
 import { useQuotes } from "./use-quotes";
 import { ArrowUpRight, Heart, X, ShoppingBag, Check, Copy } from "lucide-react";
 import {
@@ -578,6 +578,11 @@ export function OfferPanel({
                       <Copy size={15} />
                     </button>
                   </div>
+                  <ProductNumber
+                    sku={o.sku}
+                    shop={o.shop}
+                    variant={o.variant}
+                  />
                   <button
                     className="button primary"
                     disabled={saved}

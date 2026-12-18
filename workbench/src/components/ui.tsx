@@ -417,6 +417,46 @@ export function ProductPhoto({
   );
 }
 
+export function ProductNumber({
+  sku,
+  shop,
+  variant,
+}: {
+  sku: string;
+  shop: string;
+  variant: string;
+}) {
+  const [state, setState] = useState<"ready" | "done" | "manual">("ready");
+  return (
+    <div className="product-number">
+      <button
+        className="text-button"
+        type="button"
+        onClick={async () => {
+          try {
+            await navigator.clipboard.writeText(sku);
+            setState("done");
+          } catch {
+            setState("manual");
+          }
+        }}
+      >
+        {state === "done" ? "已复制商品编号" : "复制商品编号"}
+      </button>
+      <code>{sku}</code>
+      <div aria-live="polite">
+        {state === "ready"
+          ? "直链可能跳到首页或要求登录，可在京东搜编号。"
+          : (state === "manual" ? "请长按或选中编号复制。" : "编号已复制。") +
+            "在京东搜索后核对 " +
+            shop +
+            " · " +
+            variant}
+      </div>
+    </div>
+  );
+}
+
 export function WishCard({
   item,
   onRemove,
@@ -486,6 +526,13 @@ export function WishCard({
                     ? "（收藏时 ¥" + item.price + "）"
                     : ""))}
         </span>
+        {source && !missing && (
+          <ProductNumber
+            sku={source.sku}
+            shop={source.shop}
+            variant={source.variant}
+          />
+        )}
         <div className="wish-actions">
           {!missing && (
             <a

@@ -717,6 +717,9 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
     (shop.category ?? gap ?? "外套") === "外套" &&
     (!shop.kind || ["西装", "开衫"].includes(shop.kind)) &&
     outfit.items.length &&
+    !outfit.items.some(
+      (g) => g.category === "外套" && inputs.locked.includes(g.id),
+    ) &&
     outfit.items.every((g) => !isExample(g))
   );
   const { control, origin, track } = useStudy(
@@ -1872,9 +1875,34 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                   checked={!!data.preferences.shopStudy}
                   onChange={(e) => {
                     const checked = e.target.checked;
-                    if (!checked) localStorage.removeItem("wf-study-visitor");
+                    if (!checked) {
+                      try {
+                        localStorage.removeItem("wf-study-visitor");
+                      } catch {
+                        /* Storage may be disabled. */
+                      }
+                    }
                     setData((prev) => ({
                       ...prev,
+                      ...(!checked
+                        ? {
+                            wishes: prev.wishes.map((w) => ({
+                              ...w,
+                              origin: undefined,
+                            })),
+                            wardrobe: prev.wardrobe.map((g) =>
+                              g.purchase
+                                ? {
+                                    ...g,
+                                    purchase: {
+                                      ...g.purchase,
+                                      origin: undefined,
+                                    },
+                                  }
+                                : g,
+                            ),
+                          }
+                        : {}),
                       preferences: { ...prev.preferences, shopStudy: checked },
                     }));
                   }}

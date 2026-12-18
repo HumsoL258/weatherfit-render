@@ -356,9 +356,11 @@ export function trialLooks(
     !base.length
   )
     return [];
+  const allowExamples = base.some(isExample);
   const variants = new Map<string, Garment[]>();
   const add = (group: Garment[]) => {
-    if (group.some((g) => !g.available)) return;
+    if (group.some((g) => !g.available || (!allowExamples && isExample(g))))
+      return;
     if (offer && compatibility(group, offer) < 1.5) return;
     if (
       offer &&
