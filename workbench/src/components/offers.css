@@ -443,6 +443,9 @@
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 128px), 1fr));
   gap: 8px;
 }
+.shop-search .search-stores > div:only-child {
+  grid-column: 1 / -1;
+}
 .search-stores > div,
 .search-stores a {
   display: flex;
@@ -483,6 +486,9 @@
   }
   .shop-search .search-stores {
     grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .search-stores > div:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
   .search-stores > div {
     padding: 2px 2px 2px 6px;

@@ -1,21 +1,10 @@
 "use client";
 import { useState } from "react";
 import { ArrowUpRight, Copy, Heart, Search } from "lucide-react";
-import {
-  markets,
-  searchProducts,
-  type Category,
-  type Wish,
-  type Outfit,
-} from "@/lib/weatherfit";
-import { shopQueries } from "@/lib/shop-query";
+import { type Category, type Wish, type Outfit } from "@/lib/weatherfit";
+import { shopDestinations } from "@/lib/shop-query";
 import type { ShopRequest } from "@/lib/shopping";
 
-const home = {
-  "H&M": "https://www.hm.com.cn/",
-  ZARA: "https://www.zara.cn/cn/zh/",
-  唯品会: "https://www.vip.com/",
-};
 export function ShopSearch({
   request,
   category,
@@ -35,17 +24,21 @@ export function ShopSearch({
   track: () => void;
   expanded: boolean;
 }) {
-  const terms = shopQueries(request, category, outfit, notes);
   const [query, setQuery] = useState("");
   const [manual, setManual] = useState(false);
-  const word = terms.includes(query) ? query : terms[0];
-  const platform = request.market;
-  const stores = markets.filter(
-    (m) => (!platform || platform === m) && request.skipMarket !== m,
+  const [userOpen, setUserOpen] = useState<boolean>();
+  const isOpen = userOpen ?? expanded;
+  const { terms, word, links } = shopDestinations(
+    request,
+    category,
+    outfit,
+    notes,
+    query,
   );
-  const homepage =
-    platform && platform in home ? home[platform as keyof typeof home] : "";
-  if (!word)
+  const zara = links.find(({ market }) => market === "ZARA");
+  const onlyZara = zara && links.length === 1;
+  const vip = links.some(({ market }) => market === "唯品会");
+  if (!word || !links.length)
     return <p className="form-note">请先确认单品和筛选条件，再找同类款。</p>;
   async function copy() {
     try {
@@ -56,23 +49,34 @@ export function ShopSearch({
     }
   }
   return (
-    <details className="shop-search" open={expanded}>
-      <summary>
-        <Search size={16} /> 精准搜索 <span>{word}</span>
+    <details className="shop-search" open={isOpen}>
+      <summary
+        onClick={(event) => {
+          event.preventDefault();
+          setUserOpen(!isOpen);
+        }}
+      >
+        <Search size={16} /> 精准搜索 <span>{onlyZara ? zara.name : word}</span>
       </summary>
       <div className="search-inside">
-        <div className="query-options">
-          {terms.map((t) => (
-            <button
-              type="button"
-              key={t}
-              aria-pressed={word === t}
-              onClick={() => setQuery(t)}
-            >
-              {t}
-            </button>
-          ))}
-        </div>
+        {onlyZara ? (
+          <small>
+            在 ZARA 搜「{zara.name}」，也可复制完整条件「{word}」。
+          </small>
+        ) : (
+          <div className="query-options">
+            {terms.map((t) => (
+              <button
+                type="button"
+                key={t}
+                aria-pressed={word === t}
+                onClick={() => setQuery(t)}
+              >
+                {t}
+              </button>
+            ))}
+          </div>
+        )}
         <div className="offer-line">
           <small>
             {request.budget !== undefined
@@ -94,8 +98,7 @@ export function ShopSearch({
           />
         )}
         <div className="search-stores">
-          {stores.map((m) => {
-            const url = searchProducts(m, word, request.budget ?? null);
+          {links.map(({ market: m, name, url }) => {
             return (
               <div key={m}>
                 <a href={url} target="_blank" rel="noreferrer" onClick={track}>
@@ -111,7 +114,7 @@ export function ShopSearch({
                       market: m,
                       isSearch: true,
                       category,
-                      name: word,
+                      name,
                     })
                   }
                 >
@@ -120,24 +123,11 @@ export function ShopSearch({
               </div>
             );
           })}
-          {homepage && (
-            <div>
-              <a
-                href={homepage}
-                target="_blank"
-                rel="noreferrer"
-                onClick={track}
-              >
-                打开{platform}官网 <ArrowUpRight size={14} />
-              </a>
-            </div>
-          )}
         </div>
         <small>
-          {homepage
-            ? "请先复制关键词，再到官网粘贴搜索。"
-            : "遇到登录提示或跳回首页，可复制关键词或改用其他平台。"}{" "}
-          可将选中的商品分享文案粘贴到「待购清单」。
+          {zara && !onlyZara && <>ZARA 仅搜「{zara.name}」。</>}
+          {vip && <>唯品会可能需要先登录。</>}
+          选好后，可把商品链接粘贴到「待购清单」。
         </small>
       </div>
     </details>

@@ -54,18 +54,40 @@ const dir = process.env.WF_SHOTS;
     await button("复制关键词").click();
     const query = await p.evaluate(() => window.copy);
     assert.ok(query.includes("外套") || query.includes("西装"));
-    assert.equal(await p.locator(".search-stores a").count(), 4);
-    for (const link of await p.locator(".search-stores a").all())
-      assert.ok(
-        decodeURIComponent(await link.getAttribute("href")).includes(query),
-      );
+    const searches = p.locator(".search-stores a");
+    assert.equal(await searches.count(), 7);
+    for (const link of await searches.all()) {
+      const u = new URL(await link.getAttribute("href"));
+      if (u.hostname === "www.zara.cn") {
+        assert.match(u.searchParams.get("searchTerm"), /^(外套|西装)$/);
+        assert.ok(!u.searchParams.has("section"));
+      } else assert.ok(decodeURIComponent(u.search).includes(query));
+    }
     console.log("query selection", query);
     if (dir) {
       await p.waitForTimeout(3600);
       await p
         .locator(".offers")
-        .screenshot({ path: join(dir, "WeatherFit-2.8-Online.png") });
+        .screenshot({ path: join(dir, "WeatherFit-2.8.1-Online.png") });
     }
+    await p.setViewportSize({ width: 390, height: 844 });
+    await p.waitForFunction(
+      () =>
+        innerWidth === 390 &&
+        document.documentElement.scrollWidth <= innerWidth + 1,
+      null,
+      { timeout: 3000 },
+    );
+    assert.ok(
+      await p.evaluate(
+        () => document.documentElement.scrollWidth <= innerWidth + 1,
+      ),
+    );
+    if (dir)
+      await p
+        .locator(".shop-search")
+        .screenshot({ path: join(dir, "WeatherFit-2.8.1-Search.png") });
+    await p.setViewportSize({ width: 1360, height: 950 });
     const store = p.getByRole("combobox", { name: /购物平台/ });
     await store.selectOption("淘宝");
     await p.locator(".search-stores a").first().waitFor();
@@ -75,7 +97,19 @@ const dir = process.env.WF_SHOTS;
       await p.locator(".search-stores a").first().innerText(),
       /淘宝/,
     );
-    await store.selectOption("H&M");
+    for (const [market, host] of [
+      ["唯品会", "category.vip.com"],
+      ["ZARA", "www.zara.cn"],
+      ["H&M", "www.hm.com.cn"],
+    ]) {
+      await store.selectOption(market);
+      await searches.filter({ hasText: market }).waitFor();
+      assert.equal(await searches.count(), 1);
+      assert.equal(
+        new URL(await searches.first().getAttribute("href")).hostname,
+        host,
+      );
+    }
     await p.getByLabel("预算上限（元）").fill("200");
     await cards.first().waitFor();
     const first = cards.first();
@@ -158,8 +192,21 @@ const dir = process.env.WF_SHOTS;
         );
       await p
         .locator(".offers")
-        .screenshot({ path: join(dir, "WeatherFit-2.8-Mobile.png") });
+        .screenshot({ path: join(dir, "WeatherFit-2.8.1-Mobile.png") });
     }
+    await ask("下周想买男款开衫，ZARA，预算三百元");
+    if (!(await p.locator(".shop-search").evaluate((e) => e.open)))
+      await p.locator(".shop-search summary").click();
+    await searches.filter({ hasText: "ZARA" }).waitFor();
+    assert.equal(await searches.count(), 1);
+    const zara = new URL(await searches.first().getAttribute("href"));
+    assert.equal(zara.searchParams.get("section"), "MAN");
+    assert.equal(zara.searchParams.get("searchTerm"), "开衫");
+    await button("收藏ZARA搜索").click();
+    await nav("待购清单");
+    const reopen = p.getByRole("link", { name: "打开搜索", exact: true });
+    await reopen.waitFor();
+    assert.equal(await reopen.getAttribute("href"), zara.href);
     assert.deepEqual(errors, []);
     console.log("fallback, refusal, urgent, delivery, 100/200, mobile OK");
   } finally {

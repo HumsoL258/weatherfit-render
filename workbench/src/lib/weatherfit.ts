@@ -719,6 +719,18 @@ export function parseProductLink(
       ),
     );
     const host = url.hostname;
+    // Search collections can be saved separately, but should never be imported as a garment.
+    if (
+      [
+        "search.jd.com",
+        "s.taobao.com",
+        "list.tmall.com",
+        "category.vip.com",
+      ].includes(host) ||
+      /^\/search(?:[_.\/-]|$)/i.test(url.pathname) ||
+      (url.pathname === "/" && !url.search)
+    )
+      return null;
     const domain = (value: string) =>
       host === value || host.endsWith(`.${value}`);
     const market =
@@ -756,9 +768,10 @@ export function parseProductLink(
 }
 
 export function searchProducts(
-  market: (typeof markets)[number],
+  market: Market,
   keyword: string,
   budget: number | null,
+  fit = "",
 ) {
   const query = encodeURIComponent(keyword);
   const jdPrice = budget === null ? "" : `&ev=exprice_0-${budget}`;
@@ -771,5 +784,14 @@ export function searchProducts(
       return `https://list.tmall.com/search_product.htm?q=${query}`;
     case "拼多多":
       return `https://mobile.yangkeduo.com/search_result.html?search_key=${query}`;
+    case "H&M":
+      return `https://www.hm.com.cn/items?keyword=${query}`;
+    case "唯品会":
+      return `https://category.vip.com/suggest.php?keyword=${query}`;
+    case "ZARA": {
+      const section =
+        fit === "男" ? "&section=MAN" : fit === "女" ? "&section=WOMAN" : "";
+      return `https://www.zara.cn/cn/zh/search?searchTerm=${query}${section}`;
+    }
   }
 }

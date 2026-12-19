@@ -1,8 +1,10 @@
 import rules from "../../shared/shopping-rules.json";
 import type { ShopRequest } from "./shopping";
 import {
+  allMarkets,
   categories,
   parseProductLink,
+  searchProducts,
   type Category,
   type Market,
   type Occasion,
@@ -205,6 +207,47 @@ export function shopQueries(
     if (results.size === 3) break;
   }
   return [...results];
+}
+
+// Only link to approved garment words. In particular a stale keyword selected
+// in a previous outfit must not escape today's constraints.
+export function shopDestinations(
+  request: Partial<ShopRequest>,
+  category: Category,
+  outfit: Partial<Outfit> = {},
+  notes = "",
+  selection = "",
+) {
+  const terms = shopQueries(request, category, outfit, notes);
+  const word = terms.includes(selection) ? selection : terms[0];
+  const item =
+    request.kind && request.kind !== "不限"
+      ? request.kind
+      : (request.category ?? category);
+  const links = !word
+    ? []
+    : allMarkets
+        .filter(
+          (m) =>
+            (!request.market || request.market === m) &&
+            request.skipMarket !== m,
+        )
+        .map((market) => {
+          // The ZARA search engine often returns nothing when occasion words are appended.
+          const term = market === "ZARA" ? item : word;
+          const fit = fits.get(request.fit || "")?.replace(/款$/, "") ?? "";
+          const name =
+            market === "ZARA" && (fit === "男" || fit === "女")
+              ? fit + "款 " + term
+              : term;
+          return {
+            market,
+            name,
+            term,
+            url: searchProducts(market, term, request.budget ?? null, fit),
+          };
+        });
+  return { terms, word, links };
 }
 
 export type ShopShare = {

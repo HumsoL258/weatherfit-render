@@ -1,10 +1,11 @@
 import "./offer-modules.mjs";
 import assert from "node:assert/strict";
 import test from "node:test";
-const { shopQueries, parseShopShare } =
+const { shopQueries, shopDestinations, parseShopShare } =
   await import("../src/lib/shop-query.ts");
 const { parseShop } = await import("../src/lib/shopping.ts");
-const { categories } = await import("../src/lib/weatherfit.ts");
+const { categories, parseProductLink } =
+  await import("../src/lib/weatherfit.ts");
 
 const request = parseShop("下周面试，不急，想买一件女款灰色西装，预算三百元");
 const outfit = {
@@ -218,4 +219,82 @@ test("不接受仿冒域名、非 HTTPS、嵌入式网址、凭据或从网址�
   }
   const good = parseShopShare("https://u.jd.com/x?secret=女款灰色西装");
   assert.equal(good.keyword, undefined);
+});
+
+test("七个站点按经核对的词搜索，ZARA 按单品和款别、唯品会支持带词登录", () => {
+  const phrase = "女款 灰色 西装";
+  const { terms } = shopDestinations(request, "外套", outfit);
+  const { links, word } = shopDestinations(
+    request,
+    "外套",
+    outfit,
+    "",
+    terms[1],
+  );
+  assert.equal(links.length, 7);
+  assert.ok(word.startsWith(phrase));
+  assert.equal(word, terms[1]);
+  const routes = {
+    京东: ["search.jd.com", "/Search", "keyword"],
+    淘宝: ["s.taobao.com", "/search", "q"],
+    天猫: ["list.tmall.com", "/search_product.htm", "q"],
+    拼多多: ["mobile.yangkeduo.com", "/search_result.html", "search_key"],
+    唯品会: ["category.vip.com", "/suggest.php", "keyword"],
+    "H&M": ["www.hm.com.cn", "/items", "keyword"],
+    ZARA: ["www.zara.cn", "/cn/zh/search", "searchTerm"],
+  };
+  for (const { market, url, name } of links) {
+    const [site, path, key] = routes[market];
+    const u = new URL(url);
+    assert.equal(u.origin, "https://" + site);
+    assert.equal(u.pathname, path);
+    assert.equal(u.searchParams.get(key), market === "ZARA" ? "西装" : word);
+    assert.equal(
+      u.searchParams.get("ev"),
+      market === "京东" ? "exprice_0-300" : null,
+    );
+    assert.equal(
+      u.searchParams.get("section"),
+      market === "ZARA" ? "WOMAN" : null,
+    );
+    assert.equal(name, market === "ZARA" ? "女款 西装" : word);
+    assert.equal(parseProductLink(url), null);
+    assert.deepEqual(parseShopShare(url).urls, []);
+  }
+});
+test("遵守平台选择、排除项、拒购以及未指定款别，不泄露自由文本", () => {
+  for (const market of ["H&M", "ZARA", "唯品会"]) {
+    const { links } = shopDestinations(
+      { kind: "开衫", market },
+      "外套",
+      outfit,
+      "张某 13812345678",
+      "上次 杭州 13812345678",
+    );
+    assert.equal(links.length, 1);
+    assert.equal(links[0].market, market);
+    assert.doesNotMatch(decodeURI(links[0].url), /section=|138|张|上次|杭州/);
+    const skipped = shopDestinations({ skipMarket: market }, "上装").links;
+    assert.equal(skipped.length, 6);
+    assert.ok(skipped.every((l) => l.market !== market));
+    for (const blocked of [
+      { blocked: true },
+      { budget: 0 },
+      { kind: "隐私信息" },
+      { avoid: ["开衫"] },
+    ]) {
+      assert.deepEqual(
+        shopDestinations({ kind: "开衫", market, ...blocked }, "外套").links,
+        [],
+      );
+    }
+  }
+  const male = shopDestinations(
+    { market: "ZARA", fit: "男", kind: "开衫" },
+    "外套",
+  ).links[0];
+  assert.equal(new URL(male.url).searchParams.get("section"), "MAN");
+  assert.equal(male.name, "男款 开衫");
+  assert.equal(parseProductLink("https://www.vip.com/"), null);
+  assert.equal(parseProductLink("https://www.taobao.com/"), null);
 });
