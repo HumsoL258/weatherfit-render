@@ -1,6 +1,7 @@
 "use client";
 
 import "./offers.css";
+import { canFit } from "@/lib/wish-fitting";
 import { useState, useEffect } from "react";
 import type { Tracker, Control, Study } from "./shop-study";
 import { sameProduct } from "@/lib/product-key";
@@ -51,7 +52,8 @@ interface Props {
   pins: string[];
   gap?: Category;
   notes: string;
-  save: (w: Wish) => void;
+  save: (w: Wish, fit?: boolean) => void;
+  advise: (w: Wish) => void;
   saveOriginal: () => void;
   dismiss: () => void;
   notice: (s: string) => void;
@@ -75,6 +77,7 @@ export function OfferPanel({
   gap,
   notes,
   save,
+  advise,
   saveOriginal,
   dismiss,
   notice,
@@ -216,12 +219,11 @@ export function OfferPanel({
           outfit.options.some((list) => list.some((x) => x.id === g.id)),
       )
     : undefined;
-  function keep(o: (typeof candidates)[number], chosen = false) {
+  function makeWish(o: (typeof candidates)[number], chosen = false): Wish {
     const items =
       o.id === trial ? group : trialLooks(outfit, category, pins, o)[0];
     const sample = items?.some(isExample);
-    if (!sample) track(chosen ? "decide_new" : "wish", o.id);
-    save({
+    return {
       id: crypto.randomUUID(),
       url: productUrl(o),
       category,
@@ -240,7 +242,16 @@ export function OfferPanel({
       warmth: estimatedWarmth(o),
       sizeLabel: o.name.split("·")[1] ?? "",
       style: /西装|衬衫|西裤|皮鞋/.test(o.kind) ? "正式" : "简约",
-    });
+    };
+  }
+  function keep(o: (typeof candidates)[number], chosen = false, fit = false) {
+    const wish = makeWish(o, chosen);
+    if (
+      wish.origin &&
+      (chosen || !wishes.some((w) => sameProduct(w.url, wish.url)))
+    )
+      track(chosen ? "decide_new" : "wish", o.id);
+    save(wish, fit);
   }
   useEffect(() => {
     if (waiting || loading || locked || origin?.group === "A") return;
@@ -725,6 +736,24 @@ export function OfferPanel({
                     {saved ? <Check size={16} /> : <ShoppingBag size={16} />}
                     {saved ? "已存入待购" : "存入待购"}
                   </button>
+                  <div className="offer-fit-links">
+                    {canFit(category) && (
+                      <button
+                        type="button"
+                        className="text-button"
+                        onClick={() => keep(o, false, true)}
+                      >
+                        {saved ? "真人试穿" : "存入待购并试穿"}
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => advise(makeWish(o))}
+                    >
+                      购买建议
+                    </button>
+                  </div>
                 </article>
               );
             })}

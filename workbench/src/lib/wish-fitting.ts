@@ -12,6 +12,10 @@ export const fittingKinds = {
     "羽绒服",
     "棉服",
     "运动外套",
+    "牛仔外套",
+    "防晒衣",
+    "皮衣",
+    "雨衣",
     "马甲",
     "外套",
   ],
@@ -25,6 +29,9 @@ export const fittingKinds = {
     "毛衣",
     "T恤",
     "背心",
+    "运动服",
+    "长袖",
+    "短袖",
     "上装",
   ],
   下装: [
@@ -34,6 +41,8 @@ export const fittingKinds = {
     "运动裤",
     "冲锋裤",
     "瑜伽裤",
+    "打底裤",
+    "卫裤",
     "九分裤",
     "阔腿裤",
     "短裤",
@@ -94,6 +103,9 @@ export function fittingDescription(
   const title = item.name
     .replace(/西[装服]裤/gu, "西裤")
     .replace(/西服/gu, "西装")
+    .replace(/衬衣/gu, "衬衫")
+    .replace(/半裙/gu, "半身裙")
+    .replace(/棉衣/gu, "棉服")
     .replace(/t恤/gu, "T恤");
   const kind =
     fittingKinds[category].find((k) => title.includes(k)) ?? category;
@@ -126,7 +138,7 @@ export function fittingPhoto(item: Garment | Wish) {
   if (
     "available" in item &&
     item.image &&
-    /^\/fashion\/(?:wool|knit|slacks|trench|jeans|shirt)\.webp$/.test(
+    /^\/fashion\/(?:wool|knit|slacks|trench|jeans|shirt|loafers|bag)\.webp$/.test(
       item.image,
     )
   )

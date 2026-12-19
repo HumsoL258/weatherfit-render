@@ -80,7 +80,9 @@ import {
   ProductPhoto,
   wishImages,
 } from "./ui";
-import { GarmentEditor, PlanEditor, TryOnEditor, WishEditor } from "./editors";
+import { GarmentEditor, PlanEditor, WishEditor } from "./editors";
+import { TryOnEditor, PurchaseTools } from "./try-on-editor";
+import "./purchase-advisor.css";
 import { AlbumImport } from "./album-import";
 import { OfferPanel } from "./offer-panel";
 import { useStudy } from "./shop-study";
@@ -107,7 +109,8 @@ type Screen = (typeof screens)[number]["id"] | "insights";
 type Overlay =
   | { kind: "garment"; item?: Garment; fromWish?: string }
   | { kind: "plan"; item?: Plan }
-  | { kind: "try-on"; initialId?: string }
+  | { kind: "try-on"; initialId?: string; initialExtras?: string[] }
+  | { kind: "advice"; item: Wish }
   | { kind: "compare"; item: Wish; images?: string[] }
   | { kind: "prepare"; date?: string }
   | { kind: "share"; group: Garment[]; category?: Category }
@@ -174,6 +177,8 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
   const [forecast, setForecast] = useState<Weather>();
   const [weatherLoading, setWeatherLoading] = useState(true);
   const [overlay, setOverlay] = useState<Overlay>();
+  const [trialBudget, setTrialBudget] = useState<number | null>();
+
   const [toast, setToast] = useState("");
   const [query, setQuery] = useState("");
   const [lastQuery, setLastQuery] = useState("");
@@ -641,20 +646,20 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
     setToast(chosen ? "已取消明天穿这件" : "已加入明天的穿搭");
   }
 
-  function saveWish(wish: Wish, fit = false) {
+  function saveWish(wish: Wish, fit = false, initialExtras?: string[]) {
     const owned = data.wardrobe.find((item) =>
       sameProduct(item.sourceUrl, wish.url),
     );
     if (owned) {
       if (fit && canFit(owned.category))
-        setOverlay({ kind: "try-on", initialId: owned.id });
+        setOverlay({ kind: "try-on", initialId: owned.id, initialExtras });
       setToast("这件商品已经在你的衣橱里。");
       return;
     }
     const existing = data.wishes.find((item) =>
       sameProduct(item.url, wish.url),
     );
-    if (existing && wish.chosen) {
+    if (existing && wish.chosen && !fit) {
       setData((prev) => ({
         ...prev,
         wishes: put(prev.wishes, {
@@ -669,7 +674,11 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
     }
     if (existing) {
       if (fit && !existing.isSearch && canFit(existing.category))
-        setOverlay({ kind: "try-on", initialId: "wish:" + existing.id });
+        setOverlay({
+          kind: "try-on",
+          initialId: "wish:" + existing.id,
+          initialExtras,
+        });
       setToast("这条链接已在待购清单中。");
       return;
     }
@@ -679,7 +688,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
     }));
     setOverlay(
       fit && !wish.isSearch && canFit(wish.category)
-        ? { kind: "try-on", initialId: "wish:" + wish.id }
+        ? { kind: "try-on", initialId: "wish:" + wish.id, initialExtras }
         : undefined,
     );
     setToast("已加入待购清单");
@@ -734,10 +743,19 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
     !!data.preferences.shopStudy,
     studyEligible && screen === "today",
     (!!canRequest && screen === "today") ||
-      (screen === "wishlist" && data.wishes.some((w) => !!w.externalId)),
+      ((screen === "wishlist" ||
+        overlay?.kind === "try-on" ||
+        overlay?.kind === "advice") &&
+        data.wishes.some((w) => !!w.externalId)),
     session,
     channel,
   );
+  const advisorWardrobe = data.wardrobe.filter(
+    (g) =>
+      g.available &&
+      !data.feedback.some((f) => f.id === g.id && f.kind === "dislike"),
+  );
+  const todayPrimary = outfit.items.find((i) => canFit(i.category));
   const isShoppingVisible =
     canRequest && (shop.open || control?.approved.length);
   const original =
@@ -745,7 +763,10 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
       ? (overlay.item.companions ?? outfit.items.map((g) => g.name))
       : [];
   const dateText = humanDate(day);
-  const close = () => setOverlay(undefined);
+  const close = () => {
+    setOverlay(undefined);
+    setTrialBudget(undefined);
+  };
 
   return (
     <div className="app-shell">
@@ -1137,6 +1158,21 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                     >
                       AI 真人试衣间
                     </button>
+                    {todayPrimary && currentIds.length > 1 && (
+                      <button
+                        className="button secondary"
+                        onClick={() =>
+                          setOverlay({
+                            kind: "try-on",
+                            initialId: todayPrimary.id,
+                            initialExtras: currentIds,
+                          })
+                        }
+                      >
+                        <ScanLine size={16} />
+                        整套试穿
+                      </button>
+                    )}
                     <button
                       className="button secondary"
                       onClick={() => setOverlay({ kind: "fitting" })}
@@ -1236,7 +1272,14 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                 wishes={data.wishes}
                 notes={data.preferences.styleNotes ?? ""}
                 pins={inputs.locked}
-                save={saveWish}
+                save={(w, fit) =>
+                  saveWish(
+                    w,
+                    fit,
+                    fit && w.trialIds?.length ? w.trialIds : undefined,
+                  )
+                }
+                advise={(item) => setOverlay({ kind: "advice", item })}
                 notice={setToast}
                 saveOriginal={() => {
                   if (!savedLook) saveLook();
@@ -1713,6 +1756,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                           }
                         : undefined
                     }
+                    onAdvice={() => setOverlay({ kind: "advice", item })}
                     onFit={() =>
                       setOverlay({
                         kind: "try-on",
@@ -2258,8 +2302,87 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
       {overlay?.kind === "wish" && (
         <WishEditor onClose={close} onSave={saveWish} />
       )}
+      {overlay?.kind === "advice" && (
+        <Dialog title="购买决策助手" onClose={close}>
+          <PurchaseTools
+            wish={overlay.item}
+            control={control}
+            budget={
+              trialBudget === undefined
+                ? shop.budget
+                : (trialBudget ?? undefined)
+            }
+            onBudget={(n) => setTrialBudget(n ?? null)}
+            wardrobe={advisorWardrobe}
+            onTryLook={(items) =>
+              saveWish(
+                overlay.item,
+                true,
+                items.map((g) => g.id),
+              )
+            }
+            onTryOwned={(item) =>
+              setOverlay({ kind: "try-on", initialId: item.id })
+            }
+          />
+        </Dialog>
+      )}
       {overlay?.kind === "try-on" && (
         <TryOnEditor
+          control={control}
+          wardrobe={advisorWardrobe}
+          budget={
+            trialBudget === undefined ? shop.budget : (trialBudget ?? undefined)
+          }
+          onBudget={(n) => setTrialBudget(n ?? null)}
+          todayIds={currentIds}
+          initialExtras={overlay.initialExtras}
+          onChoose={(primary, extras) => {
+            if ("available" in primary) {
+              const itemIds = [primary.id, ...extras.map((i) => i.id)];
+              const card: LookCard = {
+                id: crypto.randomUUID(),
+                itemIds,
+                scene: outfit.occasion,
+                date: outfit.date,
+              };
+              setData((prev) =>
+                prev.looks.some(
+                  (l) =>
+                    l.itemIds.length === itemIds.length &&
+                    itemIds.every((id) => l.itemIds.includes(id)),
+                )
+                  ? prev
+                  : { ...prev, looks: [...prev.looks, card] },
+              );
+            } else {
+              const sku = primary.externalId || productId(primary.url);
+              if (
+                sku &&
+                primary.origin &&
+                !extras.some(isExample) &&
+                !data.wishes.find((w) => w.id === primary.id)?.chosen
+              )
+                track("decide_new", sku, 0, "", primary.origin);
+              setData((prev) => ({
+                ...prev,
+                wishes: prev.wishes.map((w) =>
+                  w.id === primary.id
+                    ? {
+                        ...w,
+                        chosen: true,
+                        trialIds: extras.length
+                          ? extras.map((i) => i.id)
+                          : undefined,
+                        trial: extras.length
+                          ? extras.map((i) => i.name)
+                          : undefined,
+                      }
+                    : w,
+                ),
+              }));
+            }
+          }}
           initialId={overlay.initialId}
           wishes={data.wishes}
           items={[

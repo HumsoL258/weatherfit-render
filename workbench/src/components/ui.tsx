@@ -24,6 +24,7 @@ import {
   Droplets,
   ExternalLink,
   Heart,
+  Scale,
   ScanLine,
   ImagePlus,
   LockKeyhole,
@@ -459,25 +460,7 @@ export function ProductNumber({
   );
 }
 
-export function WishCard({
-  item,
-  onRemove,
-  onOwned,
-  onFit,
-  onCompare,
-  track,
-  control,
-  onReplace,
-}: {
-  item: Wish;
-  onRemove: () => void;
-  onFit: () => void;
-  onOwned: (wish: Wish) => void;
-  onCompare: (wish: Wish, images: string[]) => void;
-  track: Tracker;
-  control?: Control;
-  onReplace?: (item: Wish) => void;
-}) {
+export function useWishOffer(item: Wish, control?: Control) {
   const source = !item.isSearch
     ? catalog.items.find((o) => sameProduct(productUrl(o), item.url))
     : undefined;
@@ -501,7 +484,58 @@ export function WishCard({
     price: reference?.price ?? item.price,
   };
   const price = reference?.price;
-  const missing = !!(item.checked || source || item.externalId) && !price;
+  const missing =
+    (!!(item.checked || source || item.externalId) && !price) ||
+    !!control?.blocked.includes(item.externalId || productId(item.url) || "");
+  const verified = {
+    ...item,
+    price: missing ? undefined : (price ?? item.price),
+    checked: reference?.checked ?? item.checked,
+  };
+  return {
+    source,
+    external,
+    loading,
+    reference,
+    images,
+    withPhoto,
+    price,
+    missing,
+    verified,
+  };
+}
+
+export function WishCard({
+  item,
+  onRemove,
+  onOwned,
+  onFit,
+  onAdvice,
+  onCompare,
+  track,
+  control,
+  onReplace,
+}: {
+  item: Wish;
+  onRemove: () => void;
+  onFit: () => void;
+  onAdvice: () => void;
+  onOwned: (wish: Wish) => void;
+  onCompare: (wish: Wish, images: string[]) => void;
+  track: Tracker;
+  control?: Control;
+  onReplace?: (item: Wish) => void;
+}) {
+  const {
+    source,
+    external,
+    loading,
+    reference,
+    images,
+    withPhoto,
+    price,
+    missing,
+  } = useWishOffer(item, control);
   return (
     <article className="wish-card">
       <div className="wish-photo">
@@ -589,6 +623,10 @@ export function WishCard({
                   真人试穿
                 </button>
               )}
+              <button className="text-button" onClick={onAdvice}>
+                <Scale size={15} />
+                购买建议
+              </button>
               <button
                 className="text-button"
                 onClick={() => onCompare(withPhoto, images)}
