@@ -81,6 +81,7 @@ import {
   wishImages,
 } from "./ui";
 import { GarmentEditor, PlanEditor, WishEditor } from "./editors";
+import { keyOf, updateTrials } from "@/lib/try-on-session";
 import { TryOnEditor, PurchaseTools } from "./try-on-editor";
 import "./purchase-advisor.css";
 import { AlbumImport } from "./album-import";
@@ -1769,8 +1770,9 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                     onRemove={() =>
                       setData((previous) => ({
                         ...previous,
-                        wishes: previous.wishes.filter(
-                          (wish) => wish.id !== item.id,
+                        wishes: updateTrials(
+                          previous.wishes.filter((wish) => wish.id !== item.id),
+                          keyOf(item),
                         ),
                       }))
                     }
@@ -2206,8 +2208,12 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                     ...prev,
                     wardrobe: prev.wardrobe.filter((g) => g.id !== item.id),
                     wishes: [
-                      ...prev.wishes.filter(
-                        (w) => !sameProduct(w.url, wish.url),
+                      ...updateTrials(
+                        prev.wishes.filter(
+                          (w) => !sameProduct(w.url, wish.url),
+                        ),
+                        keyOf(item),
+                        wish,
                       ),
                       wish,
                     ],
@@ -2255,7 +2261,11 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
               );
             setData((previous) => ({
               ...previous,
-              wishes: previous.wishes.filter((w) => w.id !== overlay.fromWish),
+              wishes: updateTrials(
+                previous.wishes.filter((w) => w.id !== overlay.fromWish),
+                overlay.fromWish ? "wish:" + overlay.fromWish : item.id,
+                item,
+              ),
               wardrobe: put(previous.wardrobe, item),
             }));
             if (fit && canFit(item.category))
@@ -2267,6 +2277,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
             setData((previous) => ({
               ...previous,
               wardrobe: previous.wardrobe.filter((item) => item.id !== id),
+              wishes: updateTrials(previous.wishes, id),
               feedback: previous.feedback.filter((entry) => entry.id !== id),
             }));
             setLocked((previous) => previous.filter((item) => item !== id));
@@ -2338,7 +2349,11 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
           todayIds={currentIds}
           initialExtras={overlay.initialExtras}
           onChoose={(primary, extras) => {
-            if ("available" in primary) {
+            const members = [primary, ...extras];
+            const selected = members.filter(
+              (item): item is Wish => !("available" in item),
+            );
+            if (!selected.length) {
               const itemIds = [primary.id, ...extras.map((i) => i.id)];
               const card: LookCard = {
                 id: crypto.randomUUID(),
@@ -2356,30 +2371,34 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                   : { ...prev, looks: [...prev.looks, card] },
               );
             } else {
-              const sku = primary.externalId || productId(primary.url);
               if (
-                sku &&
-                primary.origin &&
-                !extras.some(isExample) &&
-                !data.wishes.find((w) => w.id === primary.id)?.chosen
+                !members.some((item) => "available" in item && isExample(item))
               )
-                track("decide_new", sku, 0, "", primary.origin);
+                for (const wish of selected) {
+                  const sku = wish.externalId || productId(wish.url);
+                  if (
+                    sku &&
+                    wish.origin &&
+                    !data.wishes.find((w) => w.id === wish.id)?.chosen
+                  )
+                    track("decide_new", sku, 0, "", wish.origin);
+                }
               setData((prev) => ({
                 ...prev,
-                wishes: prev.wishes.map((w) =>
-                  w.id === primary.id
-                    ? {
-                        ...w,
-                        chosen: true,
-                        trialIds: extras.length
-                          ? extras.map((i) => i.id)
-                          : undefined,
-                        trial: extras.length
-                          ? extras.map((i) => i.name)
-                          : undefined,
-                      }
-                    : w,
-                ),
+                wishes: prev.wishes.map((w) => {
+                  if (!selected.some((item) => item.id === w.id)) return w;
+                  const others = members.filter(
+                    (item) => keyOf(item) !== keyOf(w),
+                  );
+                  return {
+                    ...w,
+                    chosen: true,
+                    trialIds: others.length ? others.map(keyOf) : undefined,
+                    trial: others.length
+                      ? others.map((i) => i.name)
+                      : undefined,
+                  };
+                }),
               }));
             }
           }}

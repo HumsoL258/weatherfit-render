@@ -33,6 +33,16 @@ const wishes = [
     price: 319,
     image: sample("trench"),
   },
+  {
+    id: "mock-knit",
+    market: "淘宝",
+    name: "燕麦色针织衫",
+    color: "燕麦色",
+    category: "上装",
+    url: "https://item.taobao.com/item.htm?id=721340002003",
+    price: 100,
+    image: sample("knit"),
+  },
 ];
 const item = (id, category, name, color, image) => ({
   id,
@@ -134,9 +144,10 @@ async function verify() {
     assert.ok(response.ok());
     console.log("build", response.headers()["x-weatherfit-version"]);
     const dialog = page.getByRole("dialog");
-    const card = page
-      .locator(".wish-grid .wish-card")
-      .filter({ hasText: wishes[0].name });
+    // Other cards may mention this blazer in their saved outfit.
+    const card = page.locator(".wish-grid .wish-card").filter({
+      has: page.getByRole("heading", { name: wishes[0].name, exact: true }),
+    });
     const button = (name, root = dialog) =>
       root.getByRole("button", { name, exact: true });
     const select = (name) =>
@@ -184,7 +195,7 @@ async function verify() {
         assert.equal(await input.inputValue(), piece.id);
       }
     }
-    async function generateSet(index) {
+    async function generateSet(index, coat, top = pieces[0]) {
       await generate.click({ trial: true });
       await checkRequests(index);
       await generate.click();
@@ -213,7 +224,7 @@ async function verify() {
       );
       const expected = ["mode", "person", "pieces"];
       rows.forEach((row, i) => {
-        if (index === 0 && row.category === "外套") {
+        if (!coat.image && row.category === "外套") {
           assert.deepEqual(row, {
             category: "外套",
             kind: "西装",
@@ -226,6 +237,11 @@ async function verify() {
         expected.push(field);
         assert.ok(sent[field].size > 0);
         assert.match(sent[field].type, /^image\/(png|webp|jpeg)$/);
+        if (row.category === "上装")
+          assert.equal(
+            sent[field].size,
+            Buffer.from(top.image.split(",")[1], "base64").length,
+          );
       });
       assert.deepEqual(entries.map(([key]) => key).sort(), expected.sort());
       return result.getAttribute("src");
@@ -233,7 +249,7 @@ async function verify() {
 
     await card.waitFor();
     await page.waitForFunction(
-      async () => (await window.readWorkspaceForTest())?.wishes.length === 2,
+      async () => (await window.readWorkspaceForTest())?.wishes.length === 3,
     );
     const before = await snapshot();
     await button("购买建议", card).click();
@@ -274,7 +290,7 @@ async function verify() {
     assert.ok(await generate.isDisabled());
     await shoes.selectOption(pieces[2].id);
     await screenshot("fitting-set");
-    const sources = [await generateSet(0)];
+    const sources = [await generateSet(0, wishes[0])];
     await page.setViewportSize({ width: 390, height: 844 });
     await checkWidth();
     await main.selectOption("wish:" + wishes[1].id);
@@ -284,7 +300,7 @@ async function verify() {
         piece.id,
       );
     await result.waitFor({ state: "hidden" });
-    sources.push(await generateSet(1));
+    sources.push(await generateSet(1, wishes[1]));
     assert.notEqual(sources[0], sources[1]);
     const samePerson = await page.evaluate(async () => {
       const [a, b] = await Promise.all(
@@ -373,6 +389,135 @@ async function verify() {
     assert.deepEqual(errors, []);
     console.log(
       "A/B views, selected wish metadata, cached result and clearing personal photo passed",
+    );
+
+    // Replace only the owned top in the saved outfit with a second wishlist item.
+    const knit = wishes[2];
+    const top = select("搭配上装");
+    const total = dialog.locator(".studio-total");
+    const combinedPrice = total.getByText("待购 2 件 · 合计参考 ¥359", {
+      exact: true,
+    });
+    const openBlazer = async () => {
+      await button("真人试穿", card).click();
+      assert.equal(await main.inputValue(), "wish:" + wishes[0].id);
+      await whole.click();
+      assert.equal(await whole.getAttribute("aria-pressed"), "true");
+      for (const piece of pieces.slice(1))
+        assert.equal(
+          await select("搭配" + piece.category).inputValue(),
+          piece.id,
+        );
+    };
+    await openBlazer();
+    assert.equal(await top.inputValue(), pieces[0].id);
+    await top.selectOption("wish:" + knit.id);
+    await combinedPrice.waitFor();
+    const budget = total.getByLabel("整套预算（元）", { exact: true });
+    await budget.fill("300");
+    await total.getByText(/高出预算 ¥59/).waitFor();
+    if (shots) {
+      await total.locator("summary").click();
+      await total.screenshot({ path: join(shots, "multi-budget.png") });
+    }
+    await budget.fill("400");
+    await total.getByText(/预算还剩 ¥41/).waitFor();
+    await select("逐件看建议").selectOption(knit.id);
+    await checkWidth();
+    await checkRequests(2);
+    await upload.setInputFiles({
+      name: "sample.png",
+      mimeType: "image/png",
+      buffer: person,
+    });
+    await generateSet(2, wishes[0], knit);
+    assert.deepEqual(await snapshot(), saved);
+    await button("选定这套").click();
+    await page.waitForFunction(async (id) => {
+      const data = await window.readWorkspaceForTest();
+      return data.wishes.find((wish) => wish.id === id)?.chosen === true;
+    }, knit.id);
+    const paired = await snapshot();
+    const expectedPair = structuredClone(saved);
+    for (const [index, other] of [
+      [0, knit],
+      [2, wishes[0]],
+    ]) {
+      const wish = paired.wishes[index];
+      assert.equal(wish.chosen, true);
+      const companions = new Map(
+        pieces.slice(1).map((piece) => [piece.id, piece.name]),
+      );
+      companions.set("wish:" + other.id, other.name);
+      assert.deepEqual(
+        [...wish.trialIds].sort(),
+        [...companions.keys()].sort(),
+      );
+      assert.deepEqual(
+        wish.trial,
+        wish.trialIds.map((id) => companions.get(id)),
+      );
+      Object.assign(expectedPair.wishes[index], {
+        chosen: true,
+        trialIds: wish.trialIds,
+        trial: wish.trial,
+      });
+    }
+    // No new photos, previews or budget values should be persisted.
+    assert.deepEqual(paired, expectedPair);
+    await close();
+    await openBlazer();
+    assert.equal(await top.inputValue(), "wish:" + knit.id);
+    await combinedPrice.waitFor();
+    assert.equal(await upload.inputValue(), "");
+    assert.equal(await result.count(), 0);
+    assert.ok(await generate.isDisabled());
+    await close();
+    await checkRequests(3);
+    assert.deepEqual(await snapshot(), paired);
+    assert.deepEqual(errors, []);
+    const knitCard = page
+      .locator(".wish-card")
+      .filter({
+        has: page.getByRole("heading", { name: knit.name, exact: true }),
+      });
+    await button("加入衣橱", knitCard).click();
+    await button("确认加入衣橱").click();
+    await page.waitForFunction(
+      async (id) =>
+        !(await window.readWorkspaceForTest()).wishes.some((w) => w.id === id),
+      knit.id,
+    );
+    const updated = await snapshot();
+    const ownedKnit = updated.wardrobe.find((g) => g.sourceUrl === knit.url);
+    assert.ok(ownedKnit);
+    assert.ok(updated.wishes[0].trialIds.includes(ownedKnit.id));
+    await page
+      .getByRole("link", { name: "待购清单", exact: true })
+      .first()
+      .click();
+    await openBlazer();
+    assert.equal(await top.inputValue(), ownedKnit.id);
+    await close();
+    await page
+      .getByRole("link", { name: "我的衣橱", exact: true })
+      .first()
+      .click();
+    await page
+      .locator(".wardrobe-grid article")
+      .filter({ hasText: knit.name })
+      .locator(".garment-target")
+      .click();
+    await button("退回待购").click();
+    await openBlazer();
+    assert.equal(await top.inputValue(), "wish:" + knit.id);
+    await combinedPrice.waitFor();
+    await close();
+    await checkRequests(3);
+    assert.deepEqual(errors, []);
+    console.log("Mixed set survived receive and return.");
+    console.log(
+      "Two wishlist items, combined budget, reciprocal links and restoring the set passed",
     );
   } finally {
     await browser.close();

@@ -460,11 +460,38 @@ export function ProductNumber({
   );
 }
 
-export function useWishOffer(item: Wish, control?: Control) {
-  const source = !item.isSearch
+function wishSource(item: Wish) {
+  return !item.isSearch
     ? catalog.items.find((o) => sameProduct(productUrl(o), item.url))
     : undefined;
-  const { rows, loading: jdLoading } = useQuotes(source ? [source.id] : []);
+}
+export function useWishOffer(item: Wish, control?: Control) {
+  return useSetOffers([item], control)[0];
+}
+export function useSetOffers(items: Wish[], control?: Control) {
+  const ids = items.flatMap((w) => {
+    const source = wishSource(w);
+    return source ? [source.id] : [];
+  });
+  const { rows, loading } = useQuotes(ids);
+  return items.map((item) => {
+    const source = wishSource(item);
+    return resolveWish(
+      item,
+      control,
+      source,
+      rows.filter((r) => r.id === source?.id),
+      !!source && loading,
+    );
+  });
+}
+function resolveWish(
+  item: Wish,
+  control: Control | undefined,
+  source: ReturnType<typeof wishSource>,
+  rows: ReturnType<typeof useQuotes>["rows"],
+  jdLoading: boolean,
+) {
   const external = item.externalId
     ? control?.brands?.find(
         (o) => o.id === item.externalId && sameProduct(o.url, item.url),

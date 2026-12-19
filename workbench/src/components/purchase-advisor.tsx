@@ -14,6 +14,7 @@ type PurchaseAdvisorProps = {
   onTryLook?: (items: Garment[]) => void;
   onTryOwned?: (item: Garment) => void;
   compact?: boolean;
+  inSet?: boolean;
 };
 
 function describe(item: Garment | Wish) {
@@ -45,10 +46,11 @@ function Advice({
   onTryLook: tryLook,
   onTryOwned,
   compact,
+  inSet,
 }: PurchaseAdvisorProps) {
   const [amount, setAmount] = useState(String(budget ?? ""));
   const noteId = useId();
-  const limit = parseLimit(amount);
+  const limit = inSet ? budget : parseLimit(amount);
   const advice = useMemo(
     () => advisePurchase(wish, wardrobe, limit),
     [wish, wardrobe, limit],
@@ -75,27 +77,32 @@ function Advice({
         <div>
           <div className="purchase-price">
             <strong>{priceLabel}</strong>
-            <label>
-              本次预算（元）
-              <input
-                type="text"
-                inputMode="decimal"
-                autoComplete="off"
-                placeholder="选填"
-                value={amount}
-                aria-invalid={limit !== undefined && !Number.isFinite(limit)}
-                aria-describedby={noteId}
-                onChange={(e) => {
-                  const amount = e.target.value;
-                  setAmount(amount);
-                  const value = parseLimit(amount);
-                  if (value === undefined || Number.isFinite(value))
-                    onBudget?.(value);
-                }}
-              />
-            </label>
+            {!inSet && (
+              <label>
+                本次预算（元）
+                <input
+                  type="text"
+                  inputMode="decimal"
+                  autoComplete="off"
+                  placeholder="选填"
+                  value={amount}
+                  aria-invalid={limit !== undefined && !Number.isFinite(limit)}
+                  aria-describedby={noteId}
+                  onChange={(e) => {
+                    const amount = e.target.value;
+                    setAmount(amount);
+                    const value = parseLimit(amount);
+                    if (value === undefined || Number.isFinite(value))
+                      onBudget?.(value);
+                  }}
+                />
+              </label>
+            )}
           </div>
           <small aria-live="polite" id={noteId}>
+            {inSet && limit != null
+              ? "扣除其他待购款后，可用 ¥" + limit + "。"
+              : ""}
             {budgetNote}
           </small>
         </div>

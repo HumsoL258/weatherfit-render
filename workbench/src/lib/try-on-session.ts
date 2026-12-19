@@ -16,6 +16,7 @@ export type Draft = {
 };
 export type Result = {
   primary: Target;
+  wishes: Wish[];
   key: string;
   draft: Draft;
   name: string;
@@ -28,10 +29,35 @@ export type Result = {
 export const keyOf = (item: Target) =>
   "available" in item ? item.id : "wish:" + item.id;
 
-export function companions(primary: Target, items: Garment[], ids: string[]) {
+// A saved set can contain both wishlist IDs and owned IDs. Preserve the set
+// when an order arrives, is returned, or an item is removed from the closet.
+export function updateTrials(wishes: Wish[], oldKey: string, next?: Target) {
+  return wishes.map((w) => {
+    if (!w.trialIds?.includes(oldKey)) return w;
+    const entries = w.trialIds.flatMap((id, i) =>
+      id === oldKey
+        ? next
+          ? [{ id: keyOf(next), name: next.name }]
+          : []
+        : [{ id, name: w.trial?.[i] }],
+    );
+    const names = entries
+      .map((row) => row.name)
+      .filter((name): name is string => !!name);
+    return {
+      ...w,
+      trialIds: entries.length ? entries.map((row) => row.id) : undefined,
+      trial:
+        names.length === entries.length && names.length ? names : undefined,
+    };
+  });
+}
+export function companions(primary: Target, items: Target[], ids: string[]) {
   const used = new Set([primary.category]);
   return ids.flatMap((id) => {
-    const item = items.find((i) => i.id === id && i.available);
+    const item = items.find(
+      (i) => keyOf(i) === id && (!("available" in i) || i.available),
+    );
     if (!item || used.has(item.category)) return [];
     used.add(item.category);
     return [item];

@@ -34,7 +34,7 @@ import {
   type Target,
   type Edit,
 } from "@/lib/try-on-session";
-import { Dialog, PhotoInput, useWishOffer } from "./ui";
+import { Dialog, PhotoInput, useWishOffer, useSetOffers } from "./ui";
 import type { Control } from "./shop-study";
 import { advisePurchase } from "@/lib/purchase-advisor";
 import { PurchaseAdvisor } from "./purchase-advisor";
@@ -46,22 +46,29 @@ interface ShopProps {
   budget?: number;
   onBudget: (n: number | undefined) => void;
 }
-export function PurchaseTools({
+type ToolsProps = ShopProps & {
+  wish: Wish;
+  compact?: boolean;
+  onTryLook: (items: Garment[]) => void;
+  onTryOwned: (item: Garment) => void;
+};
+export function PurchaseTools(props: ToolsProps) {
+  const offer = useWishOffer(props.wish, props.control);
+  return <ResolvedPurchase {...props} offer={offer} />;
+}
+
+function ResolvedPurchase({
   wish,
   wardrobe,
-  control,
   budget,
   onBudget,
   compact,
   onTryLook,
   onTryOwned,
-}: ShopProps & {
-  wish: Wish;
-  compact?: boolean;
-  onTryLook: (items: Garment[]) => void;
-  onTryOwned: (item: Garment) => void;
-}) {
-  const { verified, missing, loading, reference } = useWishOffer(wish, control);
+  offer,
+  inSet,
+}: ToolsProps & { offer: ReturnType<typeof useWishOffer>; inSet?: boolean }) {
+  const { verified, missing, loading, reference } = offer;
   const link = parseProductLink(wish.url)?.url;
   return (
     <div className="studio-advice">
@@ -91,6 +98,7 @@ export function PurchaseTools({
       </div>
       <PurchaseAdvisor
         wish={verified}
+        inSet={inSet}
         wardrobe={wardrobe}
         budget={budget}
         onBudget={onBudget}
@@ -146,6 +154,121 @@ function sourceText(piece: Piece) {
 }
 function generatedLabel(r: Result) {
   return r.approx ? "含近似款" : "按单品照生成";
+}
+
+type SetProps = Omit<ShopProps, "onBudget"> & {
+  wishes: Wish[];
+  editor?: {
+    onBudget: ShopProps["onBudget"];
+    useLook: (wish: Wish, items: Garment[]) => void;
+    useOld: (item: Garment) => void;
+  };
+};
+function SetPrices({ wishes, control, budget, wardrobe, editor }: SetProps) {
+  const offers = useSetOffers(wishes, control);
+  const [focus, setFocus] = useState("");
+  const index = Math.max(
+    0,
+    wishes.findIndex((w) => w.id === focus),
+  );
+  const wish = wishes[index];
+  const loading = offers.some((q) => q.loading);
+  const unknown = offers.filter(
+    (q) => !q.verified.price || q.verified.price <= 0,
+  );
+  const total = offers.reduce(
+    (sum, q) => sum + Math.round((q.verified.price ?? 0) * 100),
+    0,
+  );
+  const known = !unknown.length && !loading;
+  const limit = budget == null ? undefined : Math.round(budget * 100);
+  const difference = limit == null ? undefined : total - limit;
+  const price = offers[index].verified.price ?? 0;
+  const remaining =
+    known && limit != null
+      ? Math.max(0, limit - total + Math.round(price * 100)) / 100
+      : undefined;
+  const label = loading
+    ? "正在核价…"
+    : known
+      ? "待购 " + wishes.length + " 件 · 合计参考 ¥" + total / 100
+      : "有 " + unknown.length + " 件价格待确认";
+  const note = loading
+    ? ""
+    : !known
+      ? "价格不全，暂不判断整套预算。"
+      : difference == null
+        ? "只计算待购款，运费和优惠另计。"
+        : difference > 0
+          ? "高出预算 ¥" + difference / 100 + "，建议先不买。"
+          : difference === 0
+            ? "已达到预算，请确认运费。"
+            : "预算还剩 ¥" + -difference / 100 + "，请核对运费。";
+  const similar = !editor
+    ? offers
+        .map((o) => advisePurchase(o.verified, wardrobe).similar[0])
+        .find(Boolean)
+    : undefined;
+  return (
+    <section className="studio-total">
+      <strong>{label}</strong>
+      <small>{note}</small>
+      {similar && <small>可先比较已有的「{similar.item.name}」</small>}
+      {editor && (
+        <>
+          <div className="field-row">
+            <label>
+              整套预算（元）
+              <input
+                type="number"
+                placeholder="选填"
+                inputMode="decimal"
+                min="0"
+                step="0.01"
+                value={budget ?? ""}
+                onChange={(e) =>
+                  editor.onBudget(
+                    e.target.value === ""
+                      ? undefined
+                      : Math.max(0, Number(e.target.value)),
+                  )
+                }
+              />
+            </label>
+            <label>
+              逐件看建议
+              <select
+                aria-label="逐件看建议"
+                value={wish.id}
+                onChange={(e) => setFocus(e.target.value)}
+              >
+                {wishes.map((w, i) => (
+                  <option key={w.id} value={w.id}>
+                    {w.name}
+                    {offers[i].verified.price
+                      ? " · ¥" + offers[i].verified.price
+                      : ""}
+                  </option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <ResolvedPurchase
+            compact
+            inSet
+            offer={offers[index]}
+            wish={wish}
+            wardrobe={wardrobe}
+            budget={remaining}
+            onBudget={editor.onBudget}
+            onTryLook={(items) => editor.useLook(wish, items)}
+            onTryOwned={editor.useOld}
+          />
+          <small>试穿建议中的整套搭配，会把其他待购款换成衣橱单品。</small>
+        </>
+      )}
+    </section>
+  );
 }
 
 function SideInfo({
@@ -220,7 +343,7 @@ function Compare({
           </button>
         ))}
       </div>
-      {pair.some((i) => !("available" in history[i].primary)) && (
+      {pair.some((i) => history[i].wishes.length) && (
         <label className="studio-budget">
           两套共用预算（元）
           <input
@@ -283,14 +406,21 @@ function Compare({
               </div>
               <div className="studio-caption">
                 <strong>{r.name}</strong>
-                {"available" in r.primary ? (
+                {r.wishes.length === 0 ? (
                   <small>衣橱已有 · 无需添购</small>
-                ) : (
+                ) : r.wishes.length === 1 ? (
                   <SideInfo
-                    item={r.primary}
+                    item={r.wishes[0]}
                     control={control}
-                    wardrobe={wardrobe}
                     budget={budget}
+                    wardrobe={wardrobe}
+                  />
+                ) : (
+                  <SetPrices
+                    wishes={r.wishes}
+                    control={control}
+                    budget={budget}
+                    wardrobe={wardrobe}
                   />
                 )}
                 <small>{generatedLabel(r)}</small>
@@ -328,7 +458,7 @@ interface Props extends ShopProps {
   initialExtras?: string[];
   todayIds: string[];
   measurements?: Measurements;
-  onChoose: (primary: Target, extras: Garment[]) => void;
+  onChoose: (primary: Target, extras: Target[]) => void;
   onClose: () => void;
 }
 
@@ -354,22 +484,24 @@ export function TryOnEditor({
 }: Props) {
   items = items.map(studioItem);
   wishes = wishes.map(studioItem);
-  const available = items.filter((i) => i.available);
+  const available: Target[] = [
+    ...items.filter((i) => i.available),
+    ...wishes.filter((w) => !w.isSearch),
+  ];
   const garments = items.filter((g) => canFit(g.category));
   const pending = wishes.filter((w) => !w.isSearch && canFit(w.category));
   const all: Target[] = [...garments, ...pending];
   const first = all.find((i) => keyOf(i) === initialId) || all[0];
   function suggested(item: Target) {
-    return "trialIds" in item && item.trialIds?.length
-      ? item.trialIds
-      : todayIds;
+    const saved = "available" in item ? item.purchase?.trialIds : item.trialIds;
+    return saved?.length ? saved : todayIds;
   }
   const [draft, setDraft] = useState<Draft>(() => ({
     id: first ? keyOf(first) : "",
     group: !!initialExtras,
     extras: first
       ? companions(first, available, initialExtras ?? suggested(first)).map(
-          (g) => g.id,
+          keyOf,
         )
       : [],
     edits: {},
@@ -396,6 +528,9 @@ export function TryOnEditor({
   const pieces = primary
     ? [primary, ...extras].map((i) => prepare(i, draft.edits))
     : [];
+  const chosenWishes = pieces.flatMap(({ item }) =>
+    "available" in item ? [] : [item],
+  );
   const main = pieces[0];
   const approx = pieces.some((p) => !p.photo);
   const incomplete = pieces.find((p) => !p.photo && !p.details);
@@ -411,7 +546,7 @@ export function TryOnEditor({
   const disabled = !!busy || reading;
   const issue =
     draft.group && extras.length === 0
-      ? "请至少再选一件衣橱单品。"
+      ? "请至少再选一件单品。"
       : incomplete
         ? "请为" + incomplete.item.name + "补一张照片，或移除这件单品。"
         : "";
@@ -484,14 +619,16 @@ export function TryOnEditor({
       available,
       ids ?? (keep ? draft.extras : suggested(item)),
     );
-    change({ id: keyOf(item), group, extras: others.map((g) => g.id) });
+    change({ id: keyOf(item), group, extras: others.map(keyOf) });
     showTop();
   }
   function replace(category: Category, id: string) {
     const ids = available.filter((i) =>
-      i.category === category ? i.id === id : draft.extras.includes(i.id),
+      i.category === category
+        ? keyOf(i) === id
+        : draft.extras.includes(keyOf(i)),
     );
-    change({ extras: ids.map((i) => i.id) });
+    change({ extras: ids.map(keyOf) });
   }
   function open(r?: Result) {
     change(
@@ -509,9 +646,11 @@ export function TryOnEditor({
       companions(r.primary, available, r.draft.group ? r.draft.extras : []),
     );
     setNotice(
-      "available" in r.primary
+      !r.wishes.length
         ? "已收藏「" + r.name + "」到搭配收藏"
-        : "已在待购清单标记「" + r.name + "」为已选，未下单",
+        : "已在待购清单标记「" +
+            r.wishes.map((w) => w.name).join("、") +
+            "」为已选，未下单",
     );
   }
   async function generate(portrait = false) {
@@ -583,6 +722,7 @@ export function TryOnEditor({
           key,
           primary,
           draft: { ...draft, edits },
+          wishes: chosenWishes,
           name: primary.name,
           names: extras.map((g) => g.name),
           approx,
@@ -647,7 +787,7 @@ export function TryOnEditor({
     <div className="studio-actions">
       <button className="button primary" onClick={() => choose(r)}>
         <Check size={16} />
-        {"available" in r.primary ? "收藏这套" : "选定这套"}
+        {!r.wishes.length ? "收藏这套" : "选定这套"}
       </button>
       <a
         className="button secondary"
@@ -829,7 +969,7 @@ export function TryOnEditor({
                   {group && (
                     <section className="studio-set">
                       <div className="studio-line">
-                        <strong>搭配衣橱单品 · 共 {pieces.length} 件</strong>
+                        <strong>衣橱与待购 · 共 {pieces.length} 件</strong>
                         <button
                           className="text-button"
                           onClick={() => select(primary, true, todayIds)}
@@ -850,18 +990,35 @@ export function TryOnEditor({
                                 {c}
                                 <select
                                   aria-label={"搭配" + c}
-                                  value={picked?.id || ""}
+                                  value={picked ? keyOf(picked) : ""}
                                   disabled={!options.length}
                                   onChange={(e) => replace(c, e.target.value)}
                                 >
                                   <option value="">
-                                    {options.length ? "不添加" : "衣橱暂无"}
+                                    {options.length ? "不添加" : "暂无单品"}
                                   </option>
-                                  {options.map((i) => (
-                                    <option key={i.id} value={i.id}>
-                                      {i.name}
-                                    </option>
-                                  ))}
+                                  {[true, false].map((owned) => {
+                                    const list = options.filter(
+                                      (i) => "available" in i === owned,
+                                    );
+                                    const label = owned
+                                      ? "我的衣橱"
+                                      : "待购清单";
+                                    return (
+                                      list.length > 0 && (
+                                        <optgroup label={label} key={label}>
+                                          {list.map((i) => (
+                                            <option
+                                              key={keyOf(i)}
+                                              value={keyOf(i)}
+                                            >
+                                              {i.name}
+                                            </option>
+                                          ))}
+                                        </optgroup>
+                                      )
+                                    );
+                                  })}
                                 </select>
                               </label>
                             );
@@ -877,7 +1034,11 @@ export function TryOnEditor({
                                 <Shirt size={20} />
                               </span>
                             )}
-                            <small>{piece.item.category}</small>
+                            <small>
+                              {"available" in piece.item
+                                ? piece.item.category
+                                : "待购" + piece.item.category}
+                            </small>
                             <strong>{piece.item.name}</strong>
                             <small
                               className={!piece.photo ? "studio-approx" : ""}
@@ -924,6 +1085,27 @@ export function TryOnEditor({
                             这套包含裙装和下装。如果无需叠穿，可以移除下装。
                           </p>
                         )}
+                      {chosenWishes.length > 1 && (
+                        <SetPrices
+                          wishes={chosenWishes}
+                          budget={budget}
+                          control={control}
+                          wardrobe={wardrobe}
+                          editor={{
+                            onBudget,
+                            useLook: (wish, items) =>
+                              select(
+                                wish,
+                                true,
+                                items.map((i) => i.id),
+                              ),
+                            useOld: (item) =>
+                              item.category === primary.category
+                                ? select(item)
+                                : replace(item.category, item.id),
+                          }}
+                        />
+                      )}
                       {issue && (
                         <p className="form-error" role="status">
                           {issue}
@@ -1001,22 +1183,26 @@ export function TryOnEditor({
                         )}
                       </section>
                     )}
-                    {!("available" in primary) && (
+                    {chosenWishes.length === 1 && (
                       <PurchaseTools
                         compact
-                        wish={primary}
+                        wish={chosenWishes[0]}
                         wardrobe={wardrobe}
                         control={control}
                         budget={budget}
                         onBudget={onBudget}
                         onTryLook={(items) =>
                           select(
-                            primary,
+                            chosenWishes[0],
                             true,
                             items.map((i) => i.id),
                           )
                         }
-                        onTryOwned={(item) => select(item)}
+                        onTryOwned={(item) =>
+                          item.category === primary.category
+                            ? select(item)
+                            : replace(item.category, item.id)
+                        }
                       />
                     )}
                     {active && (

@@ -336,3 +336,35 @@
   color: var(--accent-strong);
   font-size: 13px;
 }
+
+.studio-total {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+}
+.studio-total > strong {
+  color: var(--accent-strong);
+}
+.studio-total > small {
+  color: var(--muted);
+  font-size: 12px;
+  line-height: 1.55;
+}
+.studio-caption .studio-total {
+  font-size: 13px;
+  gap: 4px;
+  padding: 8px;
+}
+.studio-total .studio-advice {
+  gap: 6px;
+}
+
+@media (max-width: 520px) {
+  .studio-total .field-row {
+    grid-template-columns: minmax(0, 2fr) minmax(0, 3fr);
+  }
+}
