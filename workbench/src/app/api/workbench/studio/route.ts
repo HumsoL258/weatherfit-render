@@ -22,6 +22,37 @@ async function photo(value: FormDataEntryValue | null) {
   return new Blob([new Uint8Array(bytes)], {type:"image/jpeg"});
 }
 
+// Only accept the API origin and the specific R2 bucket returned by SHUAI.
+// The storage URL is short lived. Never persist it or forward API credentials.
+const imageStore = "https://15oo.e766adbd39dc943be7750649a9bbf6da.r2.cloudflarestorage.com";
+const maxOutputBytes = 16 * 1024 * 1024;
+
+async function readGeneratedImage(value: unknown, signal: AbortSignal) {
+  if (typeof value !== "string" || value.length > 8192) return;
+  const url = URL.parse(value);
+  if (!url || url.username || url.password || url.hash) return;
+  if (url.origin !== "https://api.shuaiapi.com" &&
+      !(url.origin === imageStore && url.search && url.pathname.length > 1)) return;
+  const response = await fetch(url, {
+    redirect: "error", credentials: "omit", cache: "no-store", referrerPolicy: "no-referrer",
+    signal: AbortSignal.any([signal, AbortSignal.timeout(20000)])
+  });
+  if (!response.ok || !response.body ||
+      Number(response.headers.get("content-length")) > maxOutputBytes ||
+      !/^image\/(?:png|jpeg|webp)(?:;|$)/i.test(response.headers.get("content-type") || "")) {
+    await response.body?.cancel();
+    return;
+  }
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.byteLength;
+    if (size > maxOutputBytes) return;
+    chunks.push(chunk);
+  }
+  return size ? Buffer.concat(chunks, size) : undefined;
+}
+
 export async function POST(request: Request) {
   const key = process.env.SHUAI_IMAGE_API_KEY || process.env.SHUAI_API_KEY;
   if (!key) return fail("尚未配置试衣图像服务",503);
@@ -67,9 +98,10 @@ export async function POST(request: Request) {
     limits.set(client,[...recent,now]);
     limits.set("*",[...total,now]);
     submitted=true;
+    const deadline = AbortSignal.any([request.signal, AbortSignal.timeout(200000)]);
     const response = await fetch("https://api.shuaiapi.com/v1/images/edits",{
       method:"POST", headers:{Authorization:"Bearer "+key}, body:form, redirect:"error",
-      signal: AbortSignal.any([request.signal,AbortSignal.timeout(195000)])
+      signal: deadline
     });
     if (!response.ok) {
       const code = response.status;
@@ -81,17 +113,13 @@ export async function POST(request: Request) {
       return fail(code===429?"图像服务繁忙，请稍后再试":code===403||code===401?"图像模型未获授权，请检查服务配置":code===400?"图像服务未接受素材或参数，请更换照片后重试":"图像服务暂不可用（"+code+"），请稍后再试",502);
     }
     const data = (await response.json()).data?.[0];
-    let bytes: Buffer;
-    if (data?.b64_json) bytes = Buffer.from(data.b64_json,"base64");
-    else {
-      const url = new URL(data?.url);
-      if(url.origin!=="https://api.shuaiapi.com") return fail("图像服务未返回可读取的图片",502);
-      const result=await fetch(url,{redirect:"error",signal:AbortSignal.timeout(20000)});
-      if(!result.ok) throw Error();
-      bytes=Buffer.from(await result.arrayBuffer());
-    }
+    const bytes = typeof data?.b64_json==="string" && data.b64_json.length && data.b64_json.length <= Math.ceil(maxOutputBytes / 3) * 4
+      ? Buffer.from(data.b64_json,"base64")
+      : await readGeneratedImage(data?.url, deadline);
+    if (!bytes?.length || bytes.length > maxOutputBytes) return fail("图像服务未返回可读取的图片",502);
     const output=sharp(bytes,{limitInputPixels:18000000});
-    const {width,height}=await output.metadata();
+    const {width,height,format,pages}=await output.metadata();
+    if (!["jpeg","png","webp"].includes(format) || (pages || 1) > 1) return fail("图像服务返回的格式不受支持",502);
     if (views && width<=height) return fail("未生成横向三视图，请重试",502);
     return new Response(new Uint8Array(await output.jpeg({quality:94}).toBuffer()), {
       headers:{"Content-Type":"image/jpeg","Cache-Control":"private, no-store","X-Content-Type-Options":"nosniff"}
