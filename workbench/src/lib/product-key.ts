@@ -9,6 +9,15 @@ export function productKey(input: string) {
     const q = url.searchParams;
     const variant =
       q.get("skuId") || q.get("sku_id") || q.get("sku") || q.get("spec_id");
+    if (host === "www.hm.com.cn" && path === "/items/espier-detail") {
+      const number = q.get("article_number") || q.get("id");
+      if (number && /^\d+$/.test(number)) return "hm/" + number;
+    }
+    if (host === "www.zara.cn") {
+      const number = path.match(/-p(\d{7,12})\.html$/)?.[1];
+      if (number)
+        return ["zara", number, q.get("v1") || "", variant || ""].join("/");
+    }
     const jd =
       /^(?:item\.jd\.com|item\.m\.jd\.com)$/.test(host) &&
       path.match(/^\/(?:product\/)?([\w-]+)\.html$/);

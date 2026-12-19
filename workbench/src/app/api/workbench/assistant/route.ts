@@ -1,6 +1,6 @@
 import {
   categories,
-  markets,
+  allMarkets as markets,
   occasions,
   localIntent,
   type Intent,

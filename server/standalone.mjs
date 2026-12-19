@@ -98,7 +98,7 @@ const server = http.createServer(async (req, res) => {
       res.setHeader('X-Frame-Options', 'DENY');
       res.setHeader('X-Content-Type-Options', 'nosniff');
       res.setHeader('Referrer-Policy', 'same-origin');
-      res.setHeader('X-WeatherFit-Version', 'workbench-7.1');
+      res.setHeader('X-WeatherFit-Version', 'workbench-8');
       if (requestOrigin.protocol === 'https:') res.setHeader('Strict-Transport-Security', 'max-age=31536000');
       await workbench(req, res);
       return;

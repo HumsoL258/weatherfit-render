@@ -1,3 +1,4 @@
+import { knownBrand, extraOffers } from "@/lib/shop-sources";
 import { jdGallery } from "@/lib/product-images";
 import { productUrl } from "@/lib/shopping";
 import { offerPolicy } from "@/lib/offer-policy";
@@ -53,7 +54,7 @@ export async function POST(request: Request) {
       : null;
   if (!link)
     return Response.json(
-      { error: "请填写京东、淘宝、天猫或拼多多的 HTTPS 链接" },
+      { error: "请使用支持平台的 HTTPS 商品链接" },
       { status: 400 },
     );
   const client = body?.client === "android" ? "android" : "web";
@@ -68,6 +69,31 @@ export async function POST(request: Request) {
           { blocked: true, error: "该商品链接已暂停，请换一条链接。" },
           { status: 410 },
         );
+      const current = parseProductLink(address);
+      if (!current) break;
+      const external = extraOffers(client, policy.enabled).find((o) =>
+        sameProduct(o.url, address),
+      );
+      if (external)
+        return Response.json({
+          ...external,
+          externalId: external.id,
+          title: external.name,
+          imageUse: "none",
+          tryOnAllowed: false,
+          message: "已匹配在册商品。请核对货号和款色，价格以店内为准。",
+        });
+      if (knownBrand(address))
+        return Response.json(
+          { blocked: true, error: "官网这款暂未通过复核，请换一款。" },
+          { status: 410 },
+        );
+      if (["H&M", "ZARA", "唯品会"].includes(current.market)) {
+        return Response.json({
+          ...current,
+          message: "已识别来源。请填写商品名称，参考价可手动记录。",
+        });
+      }
       const known = catalog.items.find((item) =>
         sameProduct(address, productUrl(item)),
       );
@@ -79,9 +105,16 @@ export async function POST(request: Request) {
           url: productUrl(known),
           market: "京东",
           title: known.name,
+          category: known.category,
+          color: known.color,
           image: details?.imageUse !== "none" ? known.images[0] : undefined,
         });
       }
+      if (body.checkOnly === true)
+        return Response.json({
+          ...current,
+          imageUse: policy.publicImages ? "reference" : "none",
+        });
       const response = await fetch(address, {
         signal,
         redirect: "manual",
@@ -143,7 +176,7 @@ export async function POST(request: Request) {
         ]
           .map((key) => safeImage(meta.get(key) ?? "", address))
           .find(Boolean);
-      if (image) {
+      {
         const title = (
           meta.get("og:title") ??
           meta.get("twitter:title") ??
@@ -151,11 +184,25 @@ export async function POST(request: Request) {
         ).slice(0, 80);
         // A redirected share URL can resolve to a reviewed product, and a
         // merchant's no-image restriction must apply to variant links too.
+        if (
+          (!title && !image) ||
+          /登录|安全验证|访问受限|验证码|页面不存在|商品已下架/.test(title)
+        )
+          break;
+        const resolved =
+          /^(?:item\.taobao\.com|detail\.tmall\.com|mobile\.yangkeduo\.com|item\.jd\.com|item\.m\.jd\.com)$/.test(
+            new URL(address).hostname,
+          ) &&
+          /(?:\/item\.htm\?|\/goods\.html\?|\/product\/|\d+\.html|\/item\.html|\/goods2\.html)/i.test(
+            address,
+          )
+            ? current
+            : link;
         const allow =
           policy.publicImages &&
           !(id && policy.details.get(id)?.imageUse === "none");
         return Response.json({
-          ...link,
+          ...resolved,
           title,
           image: allow ? image : undefined,
           imageUse: allow ? "reference" : "none",

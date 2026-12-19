@@ -1,7 +1,7 @@
 "use client";
 
 import { sameProduct, productId } from "@/lib/product-key";
-import type { Tracker } from "./shop-study";
+import type { Tracker, Control } from "./shop-study";
 import { useQuotes } from "./use-quotes";
 import { createPortal } from "react-dom";
 import { productUrl } from "@/lib/shopping";
@@ -463,6 +463,7 @@ export function WishCard({
   onOwned,
   onCompare,
   track,
+  control,
   onReplace,
 }: {
   item: Wish;
@@ -470,21 +471,33 @@ export function WishCard({
   onOwned: (wish: Wish) => void;
   onCompare: (wish: Wish, images: string[]) => void;
   track: Tracker;
+  control?: Control;
   onReplace?: (item: Wish) => void;
 }) {
   const source = !item.isSearch
     ? catalog.items.find((o) => sameProduct(productUrl(o), item.url))
     : undefined;
-  const { rows, loading } = useQuotes(source ? [source.id] : []);
+  const { rows, loading: jdLoading } = useQuotes(source ? [source.id] : []);
+  const external = item.externalId
+    ? control?.brands?.find(
+        (o) => o.id === item.externalId && sameProduct(o.url, item.url),
+      )
+    : undefined;
+  const loading = item.externalId ? !control : jdLoading;
+  const reference = external ?? rows[0];
   const images =
     source && (!rows[0] || rows[0].imageUse === "none")
       ? item.image?.startsWith("data:")
         ? [item.image]
         : []
       : wishImages(item, rows[0]?.images);
-  const withPhoto = { ...item, image: images[0] };
-  const price = rows[0]?.price;
-  const missing = !!(item.checked || source) && !price;
+  const withPhoto = {
+    ...item,
+    image: images[0],
+    price: reference?.price ?? item.price,
+  };
+  const price = reference?.price;
+  const missing = !!(item.checked || source || item.externalId) && !price;
   return (
     <article className="wish-card">
       <div className="wish-photo">
@@ -502,19 +515,29 @@ export function WishCard({
             : item.chosen
               ? " · 已选搭配"
               : " · 商品链接"}
-          {(rows[0]?.ad || rows[0]?.commission) && " · 广告"}
+          {(reference?.ad || reference?.commission) && " · 广告"}
         </small>
         <h3>{item.name}</h3>
         {item.chosen && item.trial && (
           <p className="form-note">搭配 {item.trial.join("、")}</p>
         )}
-        {rows[0]?.commission && <p>通过此链接购买，衣境可能获得佣金</p>}
+        {reference?.commission && <p>通过此链接购买，衣境可能获得佣金</p>}
+        {external && (
+          <small>
+            {external.shop} · 货号 {external.sku}
+          </small>
+        )}
         {source && !item.checked && missing && (
           <small>{loading ? "核对中…" : "暂未核实原款"}</small>
         )}
         <span>
           {item.category}
           {item.color && " · " + item.color}
+          {!item.checked &&
+            !source &&
+            item.price != null &&
+            " · 手填 ¥" + item.price}
+          {!item.checked && source && price != null && " · 参考 ¥" + price}
           {item.checked &&
             (loading
               ? " · 核对中…"

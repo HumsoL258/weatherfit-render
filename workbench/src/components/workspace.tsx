@@ -429,7 +429,9 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
       data.preferences.shopping &&
       shopping.open &&
       shop.open &&
-      /只看|预算|以内|以下|换个颜色|男款|女款|只要/.test(request) &&
+      /只看|预算|以内|以下|换个颜色|男款|女款|只要|换个平台|跳回首页|打不开|淘宝|天猫|京东|ZARA|唯品会|拼多多|H&M/i.test(
+        request,
+      ) &&
       !/今天|下周|明天|后天/.test(request)
     ) {
       setBusy(false);
@@ -724,8 +726,9 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
   );
   const { control, origin, track } = useStudy(
     !!data.preferences.shopStudy,
-    studyEligible,
-    !!canRequest && screen === "today",
+    studyEligible && screen === "today",
+    (!!canRequest && screen === "today") ||
+      (screen === "wishlist" && data.wishes.some((w) => !!w.externalId)),
     session,
     channel,
   );
@@ -1644,7 +1647,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
             <div className="page-heading">
               <div>
                 <h1>待购清单</h1>
-                <p>保存心动单品，买到后加入自己的衣橱。</p>
+                <p>粘贴商品分享文案或链接，确认到手后再加入衣橱。</p>
               </div>
               <button
                 className="button primary"
@@ -1672,13 +1675,14 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                   <WishCard
                     key={item.id}
                     item={item}
+                    control={control}
                     track={track}
                     onReplace={
                       data.preferences.shopping && !shop.blocked
                         ? (item) => {
                             startShopping("wishlist");
                             setShopDismissed(false);
-                            const id = productId(item.url);
+                            const id = item.externalId || productId(item.url);
                             if (id)
                               setSkipped((prev) => [...new Set([...prev, id])]);
                             setShop({

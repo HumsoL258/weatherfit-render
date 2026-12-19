@@ -1,13 +1,14 @@
+import { extraOffers, knownSourceId } from "@/lib/shop-sources";
 import { flagOffer, readShopBody } from "@/lib/shop-store";
 import { offerStatus } from "@/lib/offer-policy";
 import catalog from "../../../../../shared/offers.json";
 
 export function GET(req: Request) {
-  const status = offerStatus(
+  const client =
     new URL(req.url).searchParams.get("client") === "android"
       ? "android"
-      : "web",
-  );
+      : "web";
+  const status = offerStatus(client);
   const pilotPercent = Number(process.env.WEATHERFIT_SHOP_PILOT || 0);
   const pilot =
     status.enabled &&
@@ -20,6 +21,7 @@ export function GET(req: Request) {
   return Response.json(
     {
       ...status,
+      brands: extraOffers(client, status.enabled),
       disabled: !status.enabled,
       pilot,
       approved: status.licensed,
@@ -32,7 +34,8 @@ export async function POST(req: Request) {
   const row = await readShopBody(req, 3);
   if (
     row?.type !== "report" ||
-    !catalog.items.some((o) => o.id === row.product)
+    (!catalog.items.some((o) => o.id === row.product) &&
+      !knownSourceId(row.product))
   )
     return Response.json({ error: "暂无法提交，请稍后重试" }, { status: 400 });
   flagOffer(row.product);

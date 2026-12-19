@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { Wish } from "@/lib/weatherfit";
 export type Control = {
+  brands?: import("@/lib/shopping").ExternalProduct[];
   disabled: boolean;
   blocked: string[];
   pilot: number;

@@ -1,7 +1,15 @@
 // Local operator CLI. This module is deliberately not exposed through an HTTP route.
 import "./offer-modules.mjs";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { catalogRows, extraOffers } from "../src/lib/shop-sources.ts";
+import brands from "../shared/brand-products.json" with { type: "json" };
 import catalog from "../shared/offers.json" with { type: "json" };
 
+const external = (id) =>
+  [...brands.items, ...catalogRows("web"), ...catalogRows("android")].find(
+    (o) => o.id === id,
+  );
 const [action = "list", id, operator, reason, ...extra] = process.argv.slice(2);
 const usage = [
   "node scripts/review-product.mjs list [pending|blocked|all]",
@@ -30,7 +38,8 @@ async function review(db) {
       .prepare("SELECT * FROM reports WHERE " + where + " ORDER BY opened ASC")
       .all();
     for (const row of rows) {
-      const item = catalog.items.find((o) => o.id === row.id);
+      const item =
+        catalog.items.find((o) => o.id === row.id) ?? external(row.id);
       console.log(
         row.id,
         row.resolved === null
@@ -83,7 +92,7 @@ async function review(db) {
     throw Error(
       "请使用审核员代号和 300 字以内的核验依据，避免写入网址、密钥和个人数据。",
     );
-  const item = catalog.items.find((o) => o.id === id);
+  const item = catalog.items.find((o) => o.id === id) ?? external(id);
   if (!item) throw Error("未找到商品，请使用清单 id。");
   const current = () => db.prepare("SELECT * FROM reports WHERE id=?").get(id);
   const before = current();
@@ -98,7 +107,25 @@ async function review(db) {
     variant: item.variant,
   };
   let decision = action;
-  if (action === "restore") {
+  if (action === "restore" && item.url) {
+    if (!brands.items.some((o) => o.id === id))
+      throw Error("授权渠道需重新审核并以新的在售记录替换。");
+    const audit = spawnSync(
+      process.execPath,
+      [
+        fileURLToPath(new URL("./check-brand-products.mjs", import.meta.url)),
+        id,
+      ],
+      { stdio: "inherit", timeout: 65000 },
+    );
+    if (audit.status !== 0) {
+      decision = "failed";
+      proof.error = "官网复核未通过";
+    } else {
+      proof.checked = new Date().toISOString();
+      proof.price = item.price;
+    }
+  } else if (action === "restore") {
     // This must not use a cache or offline snapshot, or hold a SQLite write lock over the network.
     const quote = await fetchQuote(item);
     if (!quote || quote.snapshot || quote.id !== id) {
@@ -161,7 +188,13 @@ async function review(db) {
     for (const platform of ["web", "android"])
       console.log(
         platform,
-        offerPolicy(platform).details.has(id)
+        (
+          item.url
+            ? extraOffers(platform, offerPolicy(platform).enabled).some(
+                (o) => o.id === id,
+              )
+            : offerPolicy(platform).details.has(id)
+        )
           ? "允许按规则查询"
           : "仍受渠道、巡检或权限限制",
       );

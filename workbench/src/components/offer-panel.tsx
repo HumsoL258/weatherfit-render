@@ -4,13 +4,14 @@ import "./offers.css";
 import { useState, useEffect } from "react";
 import type { Tracker, Control, Study } from "./shop-study";
 import { sameProduct } from "@/lib/product-key";
+import { ShopSearch } from "./shop-search";
 import { ProductPhoto, ProductNumber } from "./ui";
 import { useQuotes } from "./use-quotes";
-import { ArrowUpRight, Heart, X, ShoppingBag, Check, Copy } from "lucide-react";
+import { ArrowUpRight, X, ShoppingBag, Check, Copy } from "lucide-react";
 import {
   categories,
-  markets,
-  searchProducts,
+  allMarkets,
+  type Market,
   type Category,
   type Garment,
   type Outfit,
@@ -25,6 +26,9 @@ import {
   offerReason,
   productUrl,
   rankOffers,
+  toOffer,
+  type Quote,
+  type Offer,
   trialLooks,
   type ShopRequest,
 } from "@/lib/shopping";
@@ -119,7 +123,7 @@ export function OfferPanel({
     needsLicense,
   );
   const over = rows.filter((q) => q.price > (r.budget ?? Infinity));
-  const candidates = ranked.flatMap((o) => {
+  const jdCandidates = ranked.flatMap((o) => {
     const q = rows.find((q) => q.id === o.id);
     return q &&
       q.price <= (r.budget ?? Infinity) &&
@@ -133,6 +137,49 @@ export function OfferPanel({
         ]
       : [];
   });
+  const extras =
+    needsLicense ||
+    searchOnly ||
+    waiting ||
+    locked ||
+    r.blocked ||
+    r.strict ||
+    !r.open
+      ? []
+      : (control?.brands ?? []).filter(
+          (p) =>
+            !skipped.includes(p.id) &&
+            !reported.includes(p.id) &&
+            !control?.blocked.includes(p.id),
+        );
+  const other = rankOffers(
+    r,
+    category,
+    outfit,
+    owned,
+    notes,
+    pins,
+    extras.map(toOffer),
+  ).flatMap((o) => {
+    const item = extras.find((x) => x.id === o.id);
+    if (!item || item.price > (r.budget ?? Infinity)) return [];
+    return [
+      {
+        ...o,
+        ...item,
+        source: item.id.startsWith("partner-")
+          ? ("licensed" as const)
+          : ("public" as const),
+      },
+    ];
+  });
+  const candidates: (Offer & Quote)[] = [
+    ...jdCandidates.slice(0, 2),
+    ...other.slice(0, 1),
+    ...jdCandidates.slice(2),
+    ...other.slice(1),
+  ];
+  // Give an alternative merchant one visible slot without displacing the first choice.
   const offers: typeof candidates = [];
   for (const o of candidates) {
     if (offers.length === 3) break;
@@ -180,7 +227,8 @@ export function OfferPanel({
       category,
       name: o.name,
       image: o.images[0],
-      market: "京东",
+      market: o.market ?? "京东",
+      externalId: o.url ? o.id : undefined,
       price: o.price,
       color: o.color,
       checked: o.checked,
@@ -240,10 +288,8 @@ export function OfferPanel({
       notice("本次已隐藏，反馈未送达，可稍后重试");
     }
   }
-  const platforms = r.market ? [r.market] : markets;
-  const word = [r.fit && r.fit + "款", r.color, r.kind || category]
-    .filter(Boolean)
-    .join(" ");
+  const fallback = !r.market && other.length > 0 && !jdCandidates.length;
+  const brandNames = [...new Set(other.map((o) => o.market))];
   return (
     <section className="shopping-strip offers" aria-label="衣橱加一件">
       <div className="section-heading">
@@ -299,6 +345,25 @@ export function OfferPanel({
           </label>
         )}
         <label>
+          购物平台
+          <select
+            value={r.market ?? ""}
+            onChange={(e) =>
+              set({
+                market: (e.target.value || undefined) as Market | undefined,
+                skipMarket: undefined,
+              })
+            }
+          >
+            <option value="">自动选择</option>
+            {allMarkets.map((m) => (
+              <option key={m} value={m}>
+                {m}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
           款别
           <select
             value={r.fit || "不限"}
@@ -351,7 +416,7 @@ export function OfferPanel({
         {r.market && (
           <button
             className="choice selected"
-            onClick={() => set({ market: undefined })}
+            onClick={() => set({ market: undefined, skipMarket: undefined })}
           >
             只看{r.market} ×
           </button>
@@ -367,6 +432,16 @@ export function OfferPanel({
             </button>
           )}
       </div>
+      {r.skipMarket && (
+        <div>
+          <button
+            className="choice selected"
+            onClick={() => set({ skipMarket: undefined })}
+          >
+            已排除{r.skipMarket} ×
+          </button>
+        </div>
+      )}
       {r.avoid.length > 0 && (
         <p className="offer-note">
           已避开 {r.avoid.join("、")}　
@@ -374,6 +449,26 @@ export function OfferPanel({
             取消排除
           </button>
         </p>
+      )}
+      {!waiting && !loading && !r.market && !!other.length && (
+        <div className="source-switch">
+          <span>
+            {fallback
+              ? r.skipMarket
+                ? "已切换商品来源"
+                : "京东暂无合适报价，已切换来源"
+              : "其他渠道也有符合条件的款式"}
+          </span>
+          {brandNames.map((m) => (
+            <button
+              className="text-button"
+              key={m}
+              onClick={() => set({ market: m, skipMarket: undefined })}
+            >
+              看{m}款式 <ArrowUpRight size={14} />
+            </button>
+          ))}
+        </div>
       )}
       {inList && (
         <p className="offer-note">
@@ -442,7 +537,8 @@ export function OfferPanel({
                 <article key={o.id} className={o.id === trial ? "active" : ""}>
                   <div className="offer-line">
                     <small>
-                      京东 · {o.fit === "通用" ? "男女同款" : o.fit + "款"}
+                      {o.market ?? "京东"} ·{" "}
+                      {o.fit === "通用" ? "男女同款" : o.fit + "款"}
                       {o.color ? " · " + o.color : ""}
                     </small>
                     <button
@@ -458,6 +554,23 @@ export function OfferPanel({
                   </div>
                   {o.images.length > 0 && (
                     <ProductPhoto name={o.name} images={o.images} />
+                  )}
+                  {o.url && (
+                    <a
+                      href={url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="brand-product"
+                      onClick={() => track("open", o.id)}
+                    >
+                      <span>{o.market}</span>
+                      <b>
+                        {o.color} · {o.kind}
+                      </b>
+                      <small>
+                        前往原店查看商品图 <ArrowUpRight size={14} />
+                      </small>
+                    </a>
                   )}
                   {(o.ad || o.commission) && (
                     <strong className="ad-label">
@@ -560,7 +673,7 @@ export function OfferPanel({
                       href={url}
                       onClick={() => track("open", o.id)}
                     >
-                      去京东看商品 <ArrowUpRight size={15} />
+                      去{o.market ?? "京东"}看商品 <ArrowUpRight size={15} />
                     </a>
                     <button
                       className="icon-button"
@@ -578,11 +691,32 @@ export function OfferPanel({
                       <Copy size={15} />
                     </button>
                   </div>
-                  <ProductNumber
-                    sku={o.sku}
-                    shop={o.shop}
-                    variant={o.variant}
-                  />
+                  {o.url ? (
+                    <div className="product-number">
+                      <button
+                        className="text-button"
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(o.sku);
+                            notice("已复制商品货号");
+                          } catch {
+                            notice("请选中货号复制");
+                          }
+                        }}
+                      >
+                        复制货号
+                      </button>
+                      <code>{o.sku}</code>
+                      <div>以原店当前款色和价格为准</div>
+                    </div>
+                  ) : (
+                    <ProductNumber
+                      sku={o.sku}
+                      shop={o.shop}
+                      variant={o.variant}
+                    />
+                  )}
                   <button
                     className="button primary"
                     disabled={saved}
@@ -690,7 +824,7 @@ export function OfferPanel({
             </div>
           )}
           <small>
-            图片和参考价来自京东商品页，颜色、尺码、运费、库存与送达时间请在京东确认。
+            参考价来自对应商品页，颜色、尺码、运费、库存与送达时间请在原平台确认。
             {outfit.items.some((g) => g.image?.startsWith("/fashion/"))
               ? "含示例衣物。"
               : ""}
@@ -724,42 +858,16 @@ export function OfferPanel({
         )}
       </div>
       {!locked && (
-        <details open={!loading && !waiting && !offers.length}>
-          <summary>去平台搜索「{word}」</summary>
-          <div className="market-buttons">
-            {platforms.map((market) => {
-              const url = searchProducts(market, word, r.budget ?? null);
-              return (
-                <div className="market-row" key={market}>
-                  <a
-                    href={url}
-                    target="_blank"
-                    rel="noreferrer"
-                    onClick={() => track("search")}
-                  >
-                    {market}搜索 <ArrowUpRight size={14} />
-                  </a>
-                  <button
-                    className="icon-button"
-                    aria-label={"收藏" + market + "搜索"}
-                    onClick={() =>
-                      save({
-                        id: crypto.randomUUID(),
-                        name: word,
-                        url,
-                        market,
-                        category,
-                        isSearch: true,
-                      })
-                    }
-                  >
-                    <Heart size={15} />
-                  </button>
-                </div>
-              );
-            })}
-          </div>
-        </details>
+        <ShopSearch
+          request={r}
+          category={category}
+          outfit={outfit}
+          notes={notes}
+          save={save}
+          notice={notice}
+          track={() => track("search")}
+          expanded={!loading && !waiting && !offers.length}
+        />
       )}
     </section>
   );

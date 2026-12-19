@@ -58,7 +58,9 @@ export const occasions = [
 ] as const;
 export type Occasion = (typeof occasions)[number];
 export const markets = ["京东", "淘宝", "天猫", "拼多多"] as const;
-export type Market = (typeof markets)[number];
+export const additionalMarkets = ["H&M", "ZARA", "唯品会"] as const;
+export const allMarkets = [...markets, ...additionalMarkets] as const;
+export type Market = (typeof allMarkets)[number];
 export type Style = "简约" | "正式" | "休闲";
 export const materials = [
   "棉",
@@ -144,6 +146,7 @@ export interface Wish {
   url: string;
   category: Category;
   image?: string;
+  externalId?: string;
   isSearch?: boolean;
 }
 
@@ -718,15 +721,26 @@ export function parseProductLink(
     const host = url.hostname;
     const domain = (value: string) =>
       host === value || host.endsWith(`.${value}`);
-    const market = domain("tmall.com")
-      ? "天猫"
-      : domain("taobao.com") || domain("tb.cn")
-        ? "淘宝"
-        : domain("jd.com") || domain("3.cn")
-          ? "京东"
-          : domain("yangkeduo.com") || domain("pinduoduo.com")
-            ? "拼多多"
-            : null;
+    const market =
+      host === "www.hm.com.cn" &&
+      url.pathname === "/items/espier-detail" &&
+      (/^\d{10}$/.test(url.searchParams.get("article_number") || "") ||
+        /^\d{5,12}$/.test(url.searchParams.get("id") || ""))
+        ? "H&M"
+        : host === "www.zara.cn" &&
+            /^\/cn\/zh\/[^/]+-p\d{7,12}\.html$/.test(url.pathname)
+          ? "ZARA"
+          : domain("vip.com") || domain("vipshop.com")
+            ? "唯品会"
+            : domain("tmall.com")
+              ? "天猫"
+              : domain("taobao.com") || domain("tb.cn")
+                ? "淘宝"
+                : domain("jd.com") || domain("3.cn")
+                  ? "京东"
+                  : domain("yangkeduo.com") || domain("pinduoduo.com")
+                    ? "拼多多"
+                    : null;
     if (
       !market ||
       url.protocol !== "https:" ||
@@ -742,7 +756,7 @@ export function parseProductLink(
 }
 
 export function searchProducts(
-  market: Market,
+  market: (typeof markets)[number],
   keyword: string,
   budget: number | null,
 ) {

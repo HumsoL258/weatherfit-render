@@ -13,7 +13,7 @@ import {
 import {
   categories,
   localDate,
-  markets,
+  searchProducts,
   materials,
   measurementFields,
   occasions,
@@ -21,7 +21,6 @@ import {
   seasons,
   type Category,
   type Garment,
-  type Market,
   type Material,
   type Measurements,
   type Occasion,
@@ -30,8 +29,8 @@ import {
   type Style,
   type Wish,
 } from "@/lib/weatherfit";
-import { productId } from "@/lib/product-key";
-import catalog from "../../shared/offers.json";
+import { parseShopShare } from "@/lib/shop-query";
+import { parseShop } from "@/lib/shopping";
 import { Dialog, GarmentPhoto, PhotoInput } from "./ui";
 
 export function GarmentEditor({
@@ -364,112 +363,148 @@ export function WishEditor({
   onSave: (item: Wish) => void;
 }) {
   const [link, setLink] = useState("");
+  const [index, select] = useState(0);
   const [name, setName] = useState("");
-  const [market, setMarket] = useState<Market>();
+  const [category, choose] = useState<Category>("上装");
+  const [price, record] = useState("");
   const [image, setImage] = useState<string>();
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [blocked, setBlocked] = useState(false);
+  const [resolved, setResolved] = useState<Partial<Wish>>();
+  const share = parseShopShare(link);
+  const raw = share.urls[index];
+  const product = raw ? parseProductLink(raw) : null;
+  const market = resolved?.market ?? product?.market ?? share.market;
+  function reset(text: string, i = 0) {
+    setLink(text);
+    select(i);
+    setBlocked(false);
+    setResolved(undefined);
+    record("");
+    setNotice("");
+    setImage(undefined);
+    const parsed = parseShopShare(text);
+    const title = parsed.urls.length > 1 ? "" : (parsed.title ?? "");
+    setName(title);
+    choose(parseShop(title).category ?? "上装");
+  }
   async function preview() {
-    const product = parseProductLink(link);
-    if (!product) {
-      setNotice("请粘贴京东、淘宝、天猫或拼多多的 HTTPS 商品链接。");
-      return;
-    }
+    if (!product || busy) return;
     setBusy(true);
     setNotice("");
-    setMarket(product.market);
     try {
       const response = await fetch("/api/workbench/product", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ link }),
+        body: JSON.stringify({ link: product.url }),
+        signal: AbortSignal.timeout(8000),
+        referrerPolicy: "no-referrer",
       });
       if (response.status === 410) {
         setBlocked(true);
         setNotice("这条商品链接已暂停，请更换链接。");
         return;
       }
-      if (!response.ok) throw new Error();
+      if (!response.ok) throw Error();
       const result = await response.json();
-      if (result.title) setName(result.title);
+      const canonical = parseProductLink(result.url ?? "") ?? product;
+      if (result.title) {
+        setName(result.title);
+        choose(result.category ?? parseShop(result.title).category ?? category);
+      }
       if (result.image)
         setImage((prev) => (prev?.startsWith("data:") ? prev : result.image));
-      setNotice(result.message ?? "已识别商品，请确认名称、照片和类别。");
+      setResolved({
+        ...canonical,
+        externalId: result.externalId,
+        checked: result.checked,
+        price: result.price,
+        color: result.color,
+      });
+      setNotice(result.message ?? "已识别商品，请确认名称和类别。");
     } catch {
-      setNotice("暂时无法读取商品信息，可填写名称后保存链接。");
+      setNotice("暂时读不到商品详情，请核对原链接后重试。");
     } finally {
       setBusy(false);
     }
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const product = parseProductLink(link);
-    if (!product || !name.trim()) {
-      setNotice("请填写有效链接与商品名称。");
-      return;
-    }
-    const category = new FormData(event.currentTarget).get(
-      "category",
-    ) as Category;
-    const id = productId(product.url);
-    if (blocked || busy) return;
-    if (id && catalog.items.some((o) => o.id === id)) {
-      setBusy(true);
-      try {
-        const r = await fetch("/api/workbench/shop-control", {
-          cache: "no-store",
-          signal: AbortSignal.timeout(5000),
-        });
-        if (!r.ok) throw Error();
-        const policy = await r.json();
-        if (policy.disabled || policy.blocked.includes(id)) {
-          setBlocked(true);
-          setNotice("该商品已暂停，请更换链接。");
-          return;
-        }
-      } catch {
-        setNotice("无法核对原款，请稍后重试。");
+    if (!product || !name.trim() || blocked || busy) return;
+    const selected = resolved?.url
+      ? (parseProductLink(resolved.url) ?? product)
+      : product;
+    setBusy(true);
+    try {
+      const check = await fetch("/api/workbench/product", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ link: selected.url, checkOnly: true }),
+        signal: AbortSignal.timeout(5000),
+        referrerPolicy: "no-referrer",
+      });
+      if (check.status === 410) {
+        setBlocked(true);
+        setNotice("该商品已暂停，请更换链接。");
         return;
-      } finally {
-        setBusy(false);
       }
+      if (!check.ok) throw Error();
+      const verified = await check.json();
+      const canonical = parseProductLink(verified.url ?? "") ?? selected;
+      onSave({
+        id: crypto.randomUUID(),
+        ...canonical,
+        name: name.trim(),
+        category,
+        image:
+          verified.imageUse === "none" && !image?.startsWith("data:")
+            ? undefined
+            : image,
+        color: verified.color ?? resolved?.color,
+        externalId: verified.externalId,
+        checked: verified.checked,
+        price: verified.price ?? (price ? Number(price) : undefined),
+      });
+    } catch {
+      setNotice("暂时无法核实链接状态，请稍后重试。");
+    } finally {
+      setBusy(false);
     }
-    onSave({
-      id: crypto.randomUUID(),
-      ...product,
-      name: name.trim(),
-      image,
-      category,
-    });
   }
   return (
     <Dialog title="导入商品链接" onClose={onClose}>
       <form className="editor-form" onSubmit={submit}>
+        <p className="form-note">
+          支持京东、淘宝、天猫、拼多多、唯品会、H&amp;M 和
+          ZARA。只提交选中的网址，分享文案在本机解析。
+        </p>
         <label>
-          商品链接
+          商品链接或分享文案
           <div className="joined-input">
             <input
               value={link}
               readOnly={busy}
-              onChange={(event) => {
-                setBlocked(false);
-                setLink(event.target.value);
-                if (market) {
-                  if (image?.startsWith("https:")) setImage(undefined);
-                  setName("");
-                  setNotice("");
-                  setMarket(undefined);
+              onChange={(e) => reset(e.target.value)}
+              onPaste={(e) => {
+                if (!busy) {
+                  e.preventDefault();
+                  reset(
+                    e.clipboardData
+                      .getData("text/plain")
+                      .slice(0, 4096)
+                      .replace(/\s+/g, " "),
+                  );
                 }
               }}
               placeholder="粘贴商品链接或分享文案"
-              maxLength={2000}
+              maxLength={4096}
               required
             />
             <button
               type="button"
               className="button secondary"
-              disabled={busy || !link.trim()}
+              disabled={busy || !product || blocked}
               onClick={preview}
             >
               {busy ? (
@@ -481,6 +516,61 @@ export function WishEditor({
             </button>
           </div>
         </label>
+        {share.urls.length > 1 && (
+          <label>
+            请选择要导入的链接
+            <select
+              value={index}
+              disabled={busy}
+              onChange={(e) => reset(link, Number(e.target.value))}
+            >
+              {share.urls.map((url, i) => (
+                <option key={url} value={i}>
+                  {i + 1} · {parseProductLink(url)?.market} · {url.slice(0, 68)}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        {link && !raw && (
+          <div className="form-note" role="status">
+            {share.code
+              ? "仅识别到淘口令，请到淘宝打开后，复制带网址的分享内容。"
+              : "未找到支持的 HTTPS 商品链接。"}
+            {share.code && (
+              <button
+                type="button"
+                className="text-button"
+                onClick={async () => {
+                  try {
+                    await navigator.clipboard.writeText(share.code!);
+                    setNotice("口令已复制，请在淘宝打开。");
+                  } catch {
+                    setNotice("请长按原文复制口令。");
+                  }
+                }}
+              >
+                复制淘口令
+              </button>
+            )}
+            {share.keyword && (
+              <a
+                target="_blank"
+                rel="noreferrer"
+                className="text-button"
+                href={searchProducts("淘宝", share.keyword, null)}
+              >
+                在淘宝搜「{share.keyword}」
+              </a>
+            )}
+          </div>
+        )}
+        {product && (
+          <p className="form-note">
+            {market} · {new URL(product.url).hostname}{" "}
+            {share.urls.length > 1 ? "（已选第 " + (index + 1) + " 条）" : ""}
+          </p>
+        )}
         {notice && (
           <p className="form-note" role="status">
             {notice}
@@ -504,18 +594,28 @@ export function WishEditor({
         <div className="field-row">
           <label>
             衣物类别
-            <select name="category" aria-label="衣物类别" defaultValue="上装">
+            <select
+              name="category"
+              aria-label="衣物类别"
+              value={category}
+              onChange={(e) => choose(e.target.value as Category)}
+            >
               {categories.map((category) => (
                 <option key={category}>{category}</option>
               ))}
             </select>
           </label>
           <label>
-            来源
+            参考价（元，可选）
             <input
-              readOnly
-              value={market ?? parseProductLink(link)?.market ?? ""}
-              placeholder={markets.join(" / ")}
+              type="number"
+              min="0.01"
+              max="99999"
+              step="0.01"
+              readOnly={resolved?.price != null}
+              placeholder="按商品页填写"
+              value={resolved?.price ?? price}
+              onChange={(e) => record(e.target.value)}
             />
           </label>
         </div>
@@ -523,7 +623,7 @@ export function WishEditor({
           <button
             className="button primary"
             type="submit"
-            disabled={busy || blocked}
+            disabled={busy || blocked || !product || !name.trim()}
           >
             加入待购 <ArrowRight size={17} />
           </button>

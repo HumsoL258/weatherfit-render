@@ -10,7 +10,38 @@ import {
   type Outfit,
 } from "./weatherfit";
 
-export type Offer = (typeof catalog.items)[number];
+export type Offer = (typeof catalog.items)[number] & {
+  market?: Market;
+  url?: string;
+};
+export type ExternalProduct = Pick<
+  Offer,
+  | "id"
+  | "name"
+  | "kind"
+  | "category"
+  | "fit"
+  | "color"
+  | "price"
+  | "sku"
+  | "shop"
+  | "variant"
+> & {
+  checked: string;
+  market: Market;
+  url: string;
+  ad?: boolean;
+  commission?: boolean;
+};
+export function toOffer(item: ExternalProduct): Offer {
+  return {
+    ...item,
+    shopId: item.market,
+    priceNote: "查款时的页面标价，结算前请复核",
+    match: [],
+    images: [],
+  };
+}
 export type Quote = OfferDetails & {
   id: string;
   price: number;
@@ -19,7 +50,7 @@ export type Quote = OfferDetails & {
   images?: string[];
 };
 export const productUrl = (offer: Offer) =>
-  "https://item.jd.com/product/" + offer.id + ".html";
+  offer.url || "https://item.jd.com/product/" + offer.id + ".html";
 export const fits = ["不限", "女", "男"];
 export const kinds = ["不限", "西装", "开衫", "风衣", "夹克", "棉服", "大衣"];
 export type ShopRequest = {
@@ -32,6 +63,7 @@ export type ShopRequest = {
   fit: string;
   color: string;
   market?: Market;
+  skipMarket?: Market;
   avoid: string[];
   strict: boolean;
   strictReason?: string;
@@ -100,8 +132,29 @@ export function parseShop(input: string, old = initialShop): ShopRequest {
   );
   const limit = amounts.length ? Math.min(...amounts) : undefined;
   const unconstrained = has(rules.anyBudget) && limit === undefined;
-  const requested = has(rules.want) || limit !== undefined;
-  const hardText = message.replace(new RegExp(rules.waive, "g"), "");
+  const platform = /H&?M(?![a-z])/i.test(message)
+    ? "H&M"
+    : /ZARA/i.test(message)
+      ? "ZARA"
+      : /唯品会/.test(message)
+        ? "唯品会"
+        : markets.find((m) => message.includes(m));
+  const switchSource =
+    /换(?:一?个|家|其他|别的)?(?:平台|渠道|来源)|打不开|跳回首页|链接失效/.test(
+      message,
+    );
+  const excluded =
+    /(?:不要|不用|不看|别用|排除|除了)(京东|淘宝|天猫|拼多多|唯品会|H&M|ZARA)/i.test(
+      message,
+    );
+  const requested =
+    has(rules.want) ||
+    limit !== undefined ||
+    !!platform ||
+    (switchSource && old.open);
+  const hardText = message
+    .replace(/H&?M/gi, " ")
+    .replace(new RegExp(rules.waive, "g"), "");
   const checks = [
     [rules.shipping, "配送时限", /送达|到货|配送/],
     [rules.freight, "含运费总价", /运费|邮费|快递费|包邮/],
@@ -202,9 +255,22 @@ export function parseShop(input: string, old = initialShop): ShopRequest {
             avoid.has(prior.fit + "款")
           ? ""
           : prior.fit,
-    market: /不限平台|平台不限/.test(message)
+    skipMarket: /不限平台|平台不限/.test(message)
       ? undefined
-      : (markets.find((m) => message.includes(m)) ?? prior.market),
+      : excluded || (platform && /打不开|跳回首页|失效/.test(message))
+        ? platform
+        : platform
+          ? undefined
+          : switchSource
+            ? (prior.market ??
+              (prior.skipMarket === "京东" ? undefined : "京东"))
+            : prior.skipMarket,
+    market:
+      /不限平台|平台不限/.test(message) ||
+      excluded ||
+      (switchSource && (!platform || /打不开|跳回首页|失效/.test(message)))
+        ? undefined
+        : (platform ?? prior.market),
     formal: /面试|客户|正式|商务/.test(message) || prior.formal,
     strict: !!strictReason,
     strictReason,
@@ -221,9 +287,9 @@ export function rankOffers(
   owned: Garment[],
   notes: string,
   pins: string[] = [],
+  pool: Offer[] = catalog.items,
 ) {
-  if (req.blocked || req.strict || (req.market && req.market !== "京东"))
-    return [];
+  if (req.blocked || req.strict) return [];
   const formal = req.formal || outfit.occasion === "正式会面";
   const avoid = [
     ...req.avoid,
@@ -285,9 +351,11 @@ export function rankOffers(
     scores.set(o.id, value);
     return value;
   };
-  return catalog.items
+  return pool
     .filter(
       (o) =>
+        (!req.market || (o.market ?? "京东") === req.market) &&
+        (o.market ?? "京东") !== req.skipMarket &&
         o.category === category &&
         (!req.kind || o.kind === req.kind) &&
         (!req.fit || o.fit === "通用" || o.fit === req.fit) &&

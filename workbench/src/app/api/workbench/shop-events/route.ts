@@ -1,3 +1,4 @@
+import { knownSourceId } from "@/lib/shop-sources";
 import catalog from "../../../../../shared/offers.json";
 import { readShopBody, shopDb } from "@/lib/shop-store";
 
@@ -87,7 +88,9 @@ export async function POST(req: Request) {
       "disabled",
       "network",
     ].includes(reason) ||
-    (product !== "" && !catalog.items.some((o) => o.id === product))
+    (product !== "" &&
+      !catalog.items.some((o) => o.id === product) &&
+      !knownSourceId(product))
   )
     return invalid();
   const db = shopDb(),
