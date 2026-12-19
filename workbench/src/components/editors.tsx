@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   ArrowRight,
   Check,
@@ -31,7 +31,14 @@ import {
 } from "@/lib/weatherfit";
 import { parseShopShare } from "@/lib/shop-query";
 import { parseShop } from "@/lib/shopping";
-import { Dialog, GarmentPhoto, PhotoInput } from "./ui";
+import {
+  canFit,
+  fittingDescription,
+  fittingKinds,
+  fittingColors,
+  fittingPhoto,
+} from "@/lib/wish-fitting";
+import { Dialog, PhotoInput } from "./ui";
 
 export function GarmentEditor({
   fromWish,
@@ -45,36 +52,43 @@ export function GarmentEditor({
   onReturn?: () => void;
   item?: Garment;
   onClose: () => void;
-  onSave: (item: Garment) => void;
+  onSave: (item: Garment, fit: boolean) => void;
   onDelete: (id: string) => void;
 }) {
   const [image, setImage] = useState(item?.image);
+  const [category, setCategory] = useState<Category>(item?.category ?? "上装");
   const [confirmRemove, setConfirmRemove] = useState(false);
+  const [reading, setReading] = useState(false);
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (reading) return;
     const fields = new FormData(event.currentTarget);
     const name = String(fields.get("name") ?? "").trim();
     if (!name) return;
     const numeric = (key: string) =>
       fields.get(key) === "" ? undefined : Number(fields.get(key));
-    onSave({
-      ...item,
-      id: item?.id ?? crypto.randomUUID(),
-      name,
-      category: fields.get("category") as Category,
-      color: String(fields.get("color") ?? "").trim() || "未标注",
-      sizeLabel: String(fields.get("sizeLabel") ?? "").trim(),
-      style: fields.get("style") as Style,
-      warmth: Number(fields.get("warmth")),
-      available: fields.get("available") === "yes",
-      image,
-      material: fields.get("material") as Material,
-      seasons: fields.getAll("seasons") as Season[],
-      price: numeric("price"),
-      chest: numeric("chest"),
-      waist: numeric("waist"),
-      addedAt: item ? item.addedAt : localDate(),
-    });
+    onSave(
+      {
+        ...item,
+        id: item?.id ?? crypto.randomUUID(),
+        name,
+        category: fields.get("category") as Category,
+        color: String(fields.get("color") ?? "").trim() || "未标注",
+        sizeLabel: String(fields.get("sizeLabel") ?? "").trim(),
+        style: fields.get("style") as Style,
+        warmth: Number(fields.get("warmth")),
+        available: fields.get("available") === "yes",
+        image,
+        material: fields.get("material") as Material,
+        seasons: fields.getAll("seasons") as Season[],
+        price: numeric("price"),
+        chest: numeric("chest"),
+        waist: numeric("waist"),
+        addedAt: item ? item.addedAt : localDate(),
+      },
+      (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") ===
+        "fit",
+    );
   }
   return (
     <Dialog
@@ -84,7 +98,7 @@ export function GarmentEditor({
       onClose={onClose}
     >
       <form className="editor-form" onSubmit={submit}>
-        <PhotoInput image={image} onChange={setImage} />
+        <PhotoInput image={image} onChange={setImage} onReading={setReading} />
         <label>
           单品名称
           <input
@@ -101,7 +115,8 @@ export function GarmentEditor({
             <select
               name="category"
               aria-label="类别"
-              defaultValue={item?.category ?? "上装"}
+              value={category}
+              onChange={(e) => setCategory(e.target.value as Category)}
             >
               {categories.map((category) => (
                 <option key={category}>{category}</option>
@@ -225,7 +240,13 @@ export function GarmentEditor({
             <option value="no">暂不可穿</option>
           </select>
         </label>
-        <div className="dialog-footer">
+        <div
+          className={
+            fromWish
+              ? "dialog-footer garment-save wish-save"
+              : "dialog-footer garment-save"
+          }
+        >
           {!fromWish && onReturn && (
             <button
               type="button"
@@ -247,9 +268,20 @@ export function GarmentEditor({
               {confirmRemove ? "确认删除" : "删除单品"}
             </button>
           )}
-          <button className="button primary" type="submit">
+          <button className="button primary" type="submit" disabled={reading}>
             <Check size={17} /> {fromWish ? "确认加入衣橱" : "保存单品"}
           </button>
+          {canFit(category) && (
+            <button
+              className="button secondary"
+              type="submit"
+              value="fit"
+              disabled={reading}
+            >
+              <ScanLine size={17} />
+              {fromWish ? "加入衣橱并试穿" : "保存并试穿"}
+            </button>
+          )}
         </div>
       </form>
     </Dialog>
@@ -360,7 +392,7 @@ export function WishEditor({
   onSave,
 }: {
   onClose: () => void;
-  onSave: (item: Wish) => void;
+  onSave: (item: Wish, fit: boolean) => void;
 }) {
   const [link, setLink] = useState("");
   const [index, select] = useState(0);
@@ -371,6 +403,7 @@ export function WishEditor({
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
   const [blocked, setBlocked] = useState(false);
+  const [reading, setReading] = useState(false);
   const [resolved, setResolved] = useState<Partial<Wish>>();
   const share = parseShopShare(link);
   const raw = share.urls[index];
@@ -431,7 +464,10 @@ export function WishEditor({
   }
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!product || !name.trim() || blocked || busy) return;
+    if (!product || !name.trim() || blocked || busy || reading) return;
+    const fit =
+      (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") ===
+      "fit";
     const selected = resolved?.url
       ? (parseProductLink(resolved.url) ?? product)
       : product;
@@ -452,20 +488,23 @@ export function WishEditor({
       if (!check.ok) throw Error();
       const verified = await check.json();
       const canonical = parseProductLink(verified.url ?? "") ?? selected;
-      onSave({
-        id: crypto.randomUUID(),
-        ...canonical,
-        name: name.trim(),
-        category,
-        image:
-          verified.imageUse === "none" && !image?.startsWith("data:")
-            ? undefined
-            : image,
-        color: verified.color ?? resolved?.color,
-        externalId: verified.externalId,
-        checked: verified.checked,
-        price: verified.price ?? (price ? Number(price) : undefined),
-      });
+      onSave(
+        {
+          id: crypto.randomUUID(),
+          ...canonical,
+          name: name.trim(),
+          category,
+          image:
+            verified.imageUse === "none" && !image?.startsWith("data:")
+              ? undefined
+              : image,
+          color: verified.color ?? resolved?.color,
+          externalId: verified.externalId,
+          checked: verified.checked,
+          price: verified.price ?? (price ? Number(price) : undefined),
+        },
+        fit,
+      );
     } catch {
       setNotice("暂时无法核实链接状态，请稍后重试。");
     } finally {
@@ -579,6 +618,7 @@ export function WishEditor({
         <PhotoInput
           image={image}
           onChange={setImage}
+          onReading={setReading}
           text="上传商品照片或截图（可选）"
         />
         <label>
@@ -619,14 +659,25 @@ export function WishEditor({
             />
           </label>
         </div>
-        <div className="dialog-footer">
+        <div className="dialog-footer garment-save">
           <button
             className="button primary"
             type="submit"
-            disabled={busy || blocked || !product || !name.trim()}
+            disabled={busy || reading || blocked || !product || !name.trim()}
           >
             加入待购 <ArrowRight size={17} />
           </button>
+          {canFit(category) && (
+            <button
+              type="submit"
+              value="fit"
+              className="button secondary"
+              disabled={busy || reading || blocked || !product || !name.trim()}
+            >
+              <ScanLine size={17} />
+              加入待购并试穿
+            </button>
+          )}
         </div>
       </form>
     </Dialog>
@@ -635,21 +686,48 @@ export function WishEditor({
 
 export function TryOnEditor({
   items,
+  wishes,
+  initialId,
   measurements,
   onClose,
 }: {
   items: Garment[];
+  wishes: Wish[];
+  initialId?: string;
   measurements?: Measurements;
   onClose: () => void;
 }) {
-  const candidates = items.filter(
-    (item) =>
-      item.image &&
-      !/^https?:/i.test(item.image) &&
-      ["外套", "上装", "下装"].includes(item.category),
+  const owned = items.filter((item) => canFit(item.category));
+  const waiting = wishes.filter((w) => !w.isSearch && canFit(w.category));
+  const candidates = [
+    ...owned.map((item) => ({ id: item.id, item, pending: false })),
+    ...waiting.map((item) => ({ id: "wish:" + item.id, item, pending: true })),
+  ];
+  const [selected, setSelected] = useState(
+    initialId ??
+      candidates.find((c) => fittingPhoto(c.item))?.id ??
+      candidates[0]?.id ??
+      "",
   );
-  const [selected, setSelected] = useState(candidates[0]?.id ?? "");
+  const choice = candidates.find((c) => c.id === selected);
+  const item = choice?.item;
+  const [temporary, setTemporary] = useState<string>();
+  const garment = temporary ?? (item && fittingPhoto(item));
+  const [customKind, setCustomKind] = useState<string>();
+  const [customColor, setCustomColor] = useState<string>();
+  const guess =
+    item &&
+    fittingDescription({
+      name: item.name,
+      category: item.category,
+      color: item.color ?? "",
+    });
+  const kind = customKind ?? guess?.kind;
+  const color = customColor ?? guess?.color;
+  const inflight = useRef<AbortController | null>(null);
+  const [retry, setRetry] = useState(0);
   const [person, setPerson] = useState<string>();
+  const [reading, setReading] = useState(false);
   const [result, setResult] = useState<string>();
   const [portrait, setPortrait] = useState<string>();
   const [background, setBackground] = useState("");
@@ -670,18 +748,33 @@ export function TryOnEditor({
   const [configured, setConfigured] = useState<boolean>();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
-  const item = candidates.find((garment) => garment.id === selected);
+  function clearResult() {
+    setResult(undefined);
+    restart();
+    setError("");
+  }
+  useEffect(() => () => inflight.current?.abort(), []);
   const sizeReference = measurementFields.filter(
     ({ key }) => measurements?.[key] !== undefined,
   );
   useEffect(() => {
     const controller = new AbortController();
-    fetch("/api/workbench/studio", { signal: controller.signal })
-      .then((response) => response.json())
-      .then((value) => setConfigured(value.configured === true))
-      .catch(() => undefined);
+    fetch("/api/workbench/studio", {
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
+      cache: "no-store",
+    })
+      .then(
+        async (response) =>
+          response.ok && (await response.json()).configured === true,
+      )
+      .then((ok) => {
+        if (!controller.signal.aborted) setConfigured(ok);
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setConfigured(false);
+      });
     return () => controller.abort();
-  }, []);
+  }, [retry]);
   useEffect(
     () => () => {
       if (result) URL.revokeObjectURL(result);
@@ -689,31 +782,55 @@ export function TryOnEditor({
     [result],
   );
   async function generate(photo: boolean) {
-    if (!person || !item?.image || busy || (photo && !result)) return;
+    if (
+      !configured ||
+      !person ||
+      !item ||
+      !guess ||
+      !kind ||
+      !color ||
+      inflight.current ||
+      reading ||
+      (photo && !result)
+    )
+      return;
+    const controller = new AbortController();
+    inflight.current = controller;
     setBusy(true);
     setError("");
     try {
       const form = new FormData();
       async function attach(name: string, url: string) {
-        const response = await fetch(url);
-        if (!response.ok) throw Error("图片读取失败");
+        const response = await fetch(url, { signal: controller.signal });
+        if (
+          !response.ok ||
+          !response.headers.get("content-type")?.startsWith("image/")
+        )
+          throw Error("图片读取失败，请更换照片。");
         form.append(name, await response.blob(), name + ".jpg");
       }
-      form.set("mode", photo ? "portrait" : "views");
+      form.set("mode", photo ? "portrait" : garment ? "views" : "estimate");
       if (photo && result) {
         await attach("views", result);
         if (portrait) await attach("previous", portrait);
         form.set("background", background);
         form.set("style", style);
       } else {
-        await Promise.all([
-          attach("person", person),
-          attach("garment", item.image),
-        ]);
+        await attach("person", person);
+        if (garment) await attach("garment", garment);
+        else {
+          form.set("kind", kind);
+          form.set("color", color);
+          form.set("category", guess.category);
+        }
       }
       const response = await fetch("/api/workbench/studio", {
         method: "POST",
         headers: { "X-WeatherFit-Studio": "1" },
+        signal: AbortSignal.any([
+          controller.signal,
+          AbortSignal.timeout(210000),
+        ]),
         body: form,
       });
       if (!response.ok)
@@ -721,7 +838,11 @@ export function TryOnEditor({
           (await response.json().catch(() => null))?.error ||
             "生成失败，请稍后再试",
         );
-      const url = URL.createObjectURL(await response.blob());
+      const blob = await response.blob();
+      if (controller.signal.aborted) return;
+      if (!blob.type.startsWith("image/"))
+        throw Error("未收到试穿图，请重试。");
+      const url = URL.createObjectURL(blob);
       if (photo) {
         setPortrait(url);
         setMessages((prev) => [
@@ -734,51 +855,196 @@ export function TryOnEditor({
         setResult(url);
       }
     } catch (cause) {
-      setError(
-        cause instanceof Error ? cause.message : "生成失败，请稍后再试。",
-      );
+      if (!controller.signal.aborted)
+        setError(
+          cause instanceof Error && cause.name === "TimeoutError"
+            ? "生成超时，请稍后再试。"
+            : cause instanceof Error
+              ? cause.message
+              : "生成失败，请稍后再试。",
+        );
     } finally {
-      setBusy(false);
+      inflight.current = null;
+      if (!controller.signal.aborted) setBusy(false);
     }
   }
   return (
     <Dialog title="AI 真人试衣间" onClose={onClose}>
-      <div className="editor-form">
+      <div className="editor-form fitting-editor">
         <label>
-          选择单品
+          <span className="fit-heading">
+            选择单品
+            {choice && (
+              <span>
+                {choice.pending ? "待购试穿 · 保留在清单" : "我的衣橱"}
+              </span>
+            )}
+          </span>
           <select
             aria-label="选择单品"
             value={selected}
-            disabled={busy || !candidates.length}
+            disabled={busy || reading || !candidates.length}
             onChange={(event) => {
               setSelected(event.target.value);
-              setResult(undefined);
-              restart();
-              setError("");
+              setTemporary(undefined);
+              setCustomKind(undefined);
+              setCustomColor(undefined);
+              clearResult();
             }}
           >
-            {!candidates.length && (
-              <option value="">暂无带照片的可试单品</option>
-            )}
-            {candidates.map((garment) => (
-              <option value={garment.id} key={garment.id}>
-                {garment.name}
+            {!choice && (
+              <option value={selected}>
+                {candidates.length
+                  ? "请重新选择单品"
+                  : "请先添加上装、下装或外套"}
               </option>
-            ))}
+            )}
+            {["我的衣橱", "待购清单"].map((group, index) => {
+              const options = candidates.filter(
+                (c) => c.pending === Boolean(index),
+              );
+              return (
+                options.length > 0 && (
+                  <optgroup key={group} label={group}>
+                    {options.map((c) => (
+                      <option value={c.id} key={c.id}>
+                        {c.item.name}
+                      </option>
+                    ))}
+                  </optgroup>
+                )
+              );
+            })}
           </select>
         </label>
-        <fieldset disabled={busy} style={{ border: 0, padding: 0, margin: 0 }}>
-          <PhotoInput
-            image={person}
-            onChange={(value) => {
-              setPerson(value);
-              setResult(undefined);
-              restart();
-              setError("");
-            }}
-            text="上传本人正面全身照"
-          />
-        </fieldset>
+        {item && guess && (
+          <>
+            <fieldset className="fit-pair" disabled={busy || reading}>
+              <div>
+                <h3>本人全身照</h3>
+                <PhotoInput
+                  image={person}
+                  text="上传本人正面全身照"
+                  onReading={setReading}
+                  onChange={(value) => {
+                    setPerson(value);
+                    clearResult();
+                  }}
+                />
+                {person && (
+                  <button
+                    className="text-button"
+                    onClick={() => {
+                      setPerson(undefined);
+                      clearResult();
+                    }}
+                  >
+                    移除本人照
+                  </button>
+                )}
+              </div>
+              <div>
+                <h3>单品照片{!garment && <small>选填</small>}</h3>
+                <PhotoInput
+                  key={selected}
+                  onReading={setReading}
+                  image={garment}
+                  text="上传单品照片"
+                  onChange={(value) => {
+                    setTemporary(value);
+                    clearResult();
+                  }}
+                />
+                {temporary && (
+                  <button
+                    className="text-button"
+                    onClick={() => {
+                      setTemporary(undefined);
+                      clearResult();
+                    }}
+                  >
+                    {fittingPhoto(item) ? "恢复原图" : "移除单品图"}
+                  </button>
+                )}
+              </div>
+            </fieldset>
+            {!garment && (
+              <div className="fit-description">
+                <div className="field-row">
+                  <label>
+                    参考款式
+                    <select
+                      disabled={busy}
+                      value={kind}
+                      onChange={(e) => {
+                        setCustomKind(e.target.value);
+                        clearResult();
+                      }}
+                    >
+                      {fittingKinds[guess.category].map((k) => (
+                        <option key={k}>{k}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    参考颜色
+                    <select
+                      disabled={busy}
+                      value={color}
+                      onChange={(e) => {
+                        setCustomColor(e.target.value);
+                        clearResult();
+                      }}
+                    >
+                      {fittingColors.map((c) => (
+                        <option key={c}>{c}</option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+                <p className="form-note">
+                  未上传单品照时，按款式和颜色生成近似款。商家展示图仅供查看。
+                </p>
+              </div>
+            )}
+            {configured === false ? (
+              <div className="form-note" role="status">
+                试衣服务暂时无法连接，可以先在本机查看照片。{" "}
+                <button
+                  className="text-button"
+                  onClick={() => {
+                    setConfigured(undefined);
+                    setRetry((r) => r + 1);
+                  }}
+                >
+                  重新连接
+                </button>
+              </div>
+            ) : (
+              <p className="form-note">
+                请使用已获授权的成人照和单品照。点击生成后，帅 API
+                将处理本人照和{garment ? "单品照" : "所选款式、颜色"}
+                。本人照不会存入衣橱，试穿效果不作尺码依据。
+              </p>
+            )}
+            <button
+              className="button primary"
+              disabled={!configured || !person || busy || reading}
+              onClick={() => generate(false)}
+            >
+              {busy ? (
+                <LoaderCircle className="spin" size={17} />
+              ) : (
+                <Upload size={17} />
+              )}
+              {busy
+                ? "正在生成…"
+                : garment
+                  ? "生成试穿三视图"
+                  : "生成近似款试穿"}
+            </button>
+          </>
+        )}
         {sizeReference.length > 0 && (
           <div className="trial-measurements">
             <strong>我的参考尺寸</strong>
@@ -795,50 +1061,20 @@ export function TryOnEditor({
             <p className="form-note">选尺码时可对照商品尺码表。</p>
           </div>
         )}
-        {item && (
-          <div className="try-on-compare">
-            <div>
-              <GarmentPhoto image={item.image} name={item.name} />
-              <small>所选单品</small>
-            </div>
-            <div>
-              {person ? (
-                <img src={person} alt="本人原照" />
-              ) : (
-                <ScanLine size={38} strokeWidth={1.1} />
-              )}
-              <small>{person ? "本人原照" : "等待上传"}</small>
-            </div>
-          </div>
-        )}
-        <p className="form-note">
-          {configured === false
-            ? "试衣服务尚未连接。你可以先查看本人照片及所选单品。"
-            : "请使用已授权的成人照片。生成时照片与单品将交由帅 API 处理。侧面和背面由 AI 推测，不能用于判断尺码。"}
-        </p>
-        <div className="dialog-footer">
-          <button
-            className="button primary"
-            disabled={!configured || !person || !item || busy}
-            onClick={() => generate(false)}
-          >
-            {busy ? (
-              <LoaderCircle className="spin" size={17} />
-            ) : (
-              <Upload size={17} />
-            )}{" "}
-            {busy ? "正在生成…" : "生成试穿三视图"}
-          </button>
-        </div>
         {result && (
           <>
-            <strong>正面 · 侧面 · 背面</strong>
+            <strong role="status">
+              {!garment && "近似款 · "}正面 · 侧面 · 背面
+            </strong>
             <img
               src={result}
               style={{ width: "100%", borderRadius: 12 }}
               alt="试穿三视图"
             />
-            <a href={result} download="衣境-三视图.jpg">
+            <a
+              href={result}
+              download={garment ? "衣境-三视图.jpg" : "衣境-近似款三视图.jpg"}
+            >
               保存三视图
             </a>
             <h3>AI 照片创作</h3>
@@ -888,7 +1124,7 @@ export function TryOnEditor({
             </label>
             <button
               className="button primary"
-              disabled={busy || !(style.trim() || background.trim())}
+              disabled={busy || reading || !(style.trim() || background.trim())}
               onClick={() => generate(true)}
             >
               {busy

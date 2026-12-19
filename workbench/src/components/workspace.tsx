@@ -85,6 +85,7 @@ import { AlbumImport } from "./album-import";
 import { OfferPanel } from "./offer-panel";
 import { useStudy } from "./shop-study";
 import { PrepareLook, ShareLook } from "./shop-tools";
+import { canFit, garmentFromWish } from "@/lib/wish-fitting";
 import { sameProduct, productId } from "@/lib/product-key";
 import { initialShop, isExample, parseShop } from "@/lib/shopping";
 import { FitPreview } from "./fit-preview";
@@ -106,20 +107,14 @@ type Screen = (typeof screens)[number]["id"] | "insights";
 type Overlay =
   | { kind: "garment"; item?: Garment; fromWish?: string }
   | { kind: "plan"; item?: Plan }
+  | { kind: "try-on"; initialId?: string }
   | { kind: "compare"; item: Wish; images?: string[] }
   | { kind: "prepare"; date?: string }
   | { kind: "share"; group: Garment[]; category?: Category }
   | { kind: "feedback"; items: Garment[]; scene: Occasion }
   | {
       kind:
-        | "wish"
-        | "city"
-        | "try-on"
-        | "help"
-        | "travel"
-        | "album"
-        | "fitting"
-        | "packing";
+        "wish" | "city" | "help" | "travel" | "album" | "fitting" | "packing";
     };
 type Data = {
   wardrobe: Garment[];
@@ -646,8 +641,13 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
     setToast(chosen ? "已取消明天穿这件" : "已加入明天的穿搭");
   }
 
-  function saveWish(wish: Wish) {
-    if (data.wardrobe.some((item) => sameProduct(item.sourceUrl, wish.url))) {
+  function saveWish(wish: Wish, fit = false) {
+    const owned = data.wardrobe.find((item) =>
+      sameProduct(item.sourceUrl, wish.url),
+    );
+    if (owned) {
+      if (fit && canFit(owned.category))
+        setOverlay({ kind: "try-on", initialId: owned.id });
       setToast("这件商品已经在你的衣橱里。");
       return;
     }
@@ -668,6 +668,8 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
       return;
     }
     if (existing) {
+      if (fit && !existing.isSearch && canFit(existing.category))
+        setOverlay({ kind: "try-on", initialId: "wish:" + existing.id });
       setToast("这条链接已在待购清单中。");
       return;
     }
@@ -675,7 +677,11 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
       ...previous,
       wishes: [...previous.wishes, wish],
     }));
-    setOverlay(undefined);
+    setOverlay(
+      fit && !wish.isSearch && canFit(wish.category)
+        ? { kind: "try-on", initialId: "wish:" + wish.id }
+        : undefined,
+    );
     setToast("已加入待购清单");
   }
 
@@ -1425,6 +1431,17 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                         <strong>{item.name}</strong>
                       </span>
                     </button>
+                    {canFit(item.category) && (
+                      <button
+                        className="text-button wardrobe-fit"
+                        onClick={() =>
+                          setOverlay({ kind: "try-on", initialId: item.id })
+                        }
+                      >
+                        <ScanLine size={15} />
+                        真人试穿
+                      </button>
+                    )}
                   </article>
                 ))}
               </div>
@@ -1647,7 +1664,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
             <div className="page-heading">
               <div>
                 <h1>待购清单</h1>
-                <p>粘贴商品分享文案或链接，确认到手后再加入衣橱。</p>
+                <p>上装、外套和下装都能用本人照片试穿，到手后再加入衣橱。</p>
               </div>
               <button
                 className="button primary"
@@ -1696,6 +1713,12 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                           }
                         : undefined
                     }
+                    onFit={() =>
+                      setOverlay({
+                        kind: "try-on",
+                        initialId: "wish:" + item.id,
+                      })
+                    }
                     onCompare={(item, images) =>
                       setOverlay({ kind: "compare", item, images })
                     }
@@ -1711,23 +1734,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                       setOverlay({
                         kind: "garment",
                         fromWish: item.id,
-                        item: {
-                          id: crypto.randomUUID(),
-                          sourceUrl: item.url,
-                          purchase: item,
-                          price: item.price,
-                          sizeLabel: item.sizeLabel,
-                          name: item.name,
-                          category: item.category,
-                          color: item.color || "未标注",
-                          warmth: item.warmth ?? 2,
-                          style: item.style ?? "简约",
-                          image: item.image?.startsWith("data:")
-                            ? item.image
-                            : undefined,
-                          available: true,
-                          addedAt: localDate(),
-                        },
+                        item: garmentFromWish(item, localDate()),
                       })
                     }
                   />
@@ -2177,7 +2184,23 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
               : undefined
           }
           onClose={close}
-          onSave={(item) => {
+          onSave={(item, fit) => {
+            if (
+              overlay.fromWish &&
+              (!data.wishes.some(
+                (w) =>
+                  w.id === overlay.fromWish &&
+                  !w.isSearch &&
+                  w.url === item.sourceUrl,
+              ) ||
+                data.wardrobe.some((g) =>
+                  sameProduct(g.sourceUrl, item.sourceUrl ?? ""),
+                ))
+            ) {
+              close();
+              setToast("待购记录已变化或商品已在衣橱，请重新查看。");
+              return;
+            }
             if (overlay.fromWish && item.purchase?.origin)
               track(
                 "owned",
@@ -2191,8 +2214,10 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
               wishes: previous.wishes.filter((w) => w.id !== overlay.fromWish),
               wardrobe: put(previous.wardrobe, item),
             }));
-            close();
-            setToast("单品已保存");
+            if (fit && canFit(item.category))
+              setOverlay({ kind: "try-on", initialId: item.id });
+            else close();
+            setToast(overlay.fromWish ? "已加入衣橱" : "单品已保存");
           }}
           onDelete={(id) => {
             setData((previous) => ({
@@ -2235,9 +2260,12 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
       )}
       {overlay?.kind === "try-on" && (
         <TryOnEditor
-          key={outfit.items.map((item) => item.id).join("-")}
+          initialId={overlay.initialId}
+          wishes={data.wishes}
           items={[
-            ...outfit.items,
+            ...outfit.items.map(
+              (item) => data.wardrobe.find((g) => g.id === item.id) ?? item,
+            ),
             ...data.wardrobe.filter(
               (g) => !outfit.items.some((i) => i.id === g.id),
             ),
@@ -2390,6 +2418,24 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
               : "这里使用当前搭配。"}
             面料和防护属性请在商品页确认。
           </p>
+          {!overlay.item.isSearch &&
+            canFit(overlay.item.category) &&
+            data.wishes.some(
+              (w) => w.id === overlay.item.id && !w.isSearch,
+            ) && (
+              <button
+                className="button primary"
+                onClick={() =>
+                  setOverlay({
+                    kind: "try-on",
+                    initialId: "wish:" + overlay.item.id,
+                  })
+                }
+              >
+                <ScanLine size={17} />
+                真人试穿
+              </button>
+            )}
         </Dialog>
       )}
       {overlay?.kind === "city" && (

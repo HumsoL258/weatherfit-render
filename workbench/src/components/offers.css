@@ -507,3 +507,115 @@
   color: var(--accent-strong);
   text-decoration: underline;
 }
+
+.wish-actions,
+.garment-save {
+  flex-wrap: wrap;
+}
+.wish-actions .wish-fit {
+  font-weight: 650;
+  gap: 4px;
+}
+.garment-card:has(.wardrobe-fit) {
+  display: flex;
+  flex-direction: column;
+}
+.garment-card:has(.wardrobe-fit) .garment-target {
+  flex: 1;
+  height: auto;
+}
+.garment-card .wardrobe-fit {
+  width: 100%;
+  justify-content: center;
+  border-top: 1px solid var(--line);
+  padding: 9px;
+  border-radius: 0;
+}
+.fit-heading,
+.fit-pair h3 {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+}
+.fit-heading span,
+.fit-pair small {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--accent-strong);
+}
+.fit-pair {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+.fit-pair h3 {
+  font-size: 13px;
+  margin: 0 0 6px;
+  color: #5e5148;
+}
+.fit-pair .upload-box {
+  flex-direction: column;
+  justify-content: center;
+  min-height: 160px;
+  text-align: center;
+  gap: 6px;
+  font-size: 13px;
+  padding: 10px 4px;
+}
+.fit-pair .upload-box img {
+  width: 100%;
+  height: 120px;
+  object-fit: contain;
+}
+.fit-pair .upload-box.has-image small {
+  display: none;
+}
+.fit-pair .text-button {
+  font-size: 12px;
+  margin-top: 4px;
+}
+.fitting-editor {
+  grid-template-columns: minmax(0, 1fr);
+}
+.fitting-editor .form-note {
+  margin: 0;
+  line-height: 1.65;
+}
+.fit-description .form-note {
+  margin-top: 6px;
+}
+.fitting-editor .button.primary {
+  justify-content: center;
+}
+@media (max-width: 520px) {
+  .garment-save .button {
+    flex: 1 0 auto;
+    justify-content: center;
+  }
+  .fit-pair .upload-box small {
+    font-size: 10px;
+  }
+}
+
+.wish-save {
+  position: sticky;
+  bottom: 0;
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+}
+.wish-save .button {
+  flex: 1 1 auto;
+  justify-content: center;
+}
+.fitting-editor label small {
+  line-height: 1.55;
+}
+.fit-pair > div:has(.has-image) + div .upload-box:not(.has-image),
+.fit-pair > div:has(+ div .has-image) .upload-box:not(.has-image) {
+  min-height: 168px;
+}

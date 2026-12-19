@@ -1,5 +1,6 @@
 "use client";
 
+import { canFit } from "@/lib/wish-fitting";
 import { sameProduct, productId } from "@/lib/product-key";
 import type { Tracker, Control } from "./shop-study";
 import { useQuotes } from "./use-quotes";
@@ -23,6 +24,7 @@ import {
   Droplets,
   ExternalLink,
   Heart,
+  ScanLine,
   ImagePlus,
   LockKeyhole,
   Shirt,
@@ -461,6 +463,7 @@ export function WishCard({
   item,
   onRemove,
   onOwned,
+  onFit,
   onCompare,
   track,
   control,
@@ -468,6 +471,7 @@ export function WishCard({
 }: {
   item: Wish;
   onRemove: () => void;
+  onFit: () => void;
   onOwned: (wish: Wish) => void;
   onCompare: (wish: Wish, images: string[]) => void;
   track: Tracker;
@@ -579,6 +583,12 @@ export function WishCard({
           )}
           {!item.isSearch && (
             <>
+              {canFit(item.category) && (
+                <button className="text-button wish-fit" onClick={onFit}>
+                  <ScanLine size={15} />
+                  真人试穿
+                </button>
+              )}
               <button
                 className="text-button"
                 onClick={() => onCompare(withPhoto, images)}
@@ -644,10 +654,12 @@ export function PhotoInput({
   image,
   onChange,
   text = "上传单品照片",
+  onReading,
 }: {
   image?: string;
   onChange: (image: string) => void;
   text?: string;
+  onReading?: (reading: boolean) => void;
 }) {
   const [error, setError] = useState("");
   return (
@@ -669,8 +681,13 @@ export function PhotoInput({
           onChange={async (event) => {
             const file = event.target.files?.[0];
             if (!file) return;
+            const input = event.currentTarget;
+            input.value = "";
+            onReading?.(true);
             try {
-              onChange(await readImage(file));
+              const value = await readImage(file);
+              if (!input.isConnected) return;
+              onChange(value);
               setError("");
             } catch (error) {
               setError(
@@ -678,6 +695,8 @@ export function PhotoInput({
                   ? error.message
                   : "读取失败，请重新选择照片。",
               );
+            } finally {
+              onReading?.(false);
             }
           }}
         />
