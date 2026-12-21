@@ -20,6 +20,7 @@ export function shopDb() {
     "PRAGMA busy_timeout=4000; PRAGMA journal_mode=WAL;" +
       "CREATE TABLE IF NOT EXISTS reports (id TEXT PRIMARY KEY, opened INTEGER NOT NULL, resolved INTEGER, verdict TEXT);" +
       "CREATE TABLE IF NOT EXISTS events (visitor TEXT, session TEXT, client TEXT, channel TEXT, arm TEXT, type TEXT, product TEXT, n INTEGER, reason TEXT, ts INTEGER, PRIMARY KEY(visitor, session, type, product, reason));" +
+      "CREATE TABLE IF NOT EXISTS live_results (id TEXT PRIMARY KEY, checked INTEGER NOT NULL);" +
       "CREATE INDEX IF NOT EXISTS shopping_time ON events(ts);",
   );
   connection = db;
@@ -45,9 +46,28 @@ export function flagOffer(id: string) {
     )
     .run(id, Date.now());
 }
+// Remember just verified IDs so that reports cannot create arbitrary blocks.
+// No search terms, pricing, user information or cached results are stored.
+export function rememberLiveIds(ids: string[]) {
+  const db = shopDb(),
+    now = Date.now();
+  db.prepare("DELETE FROM live_results WHERE checked < ?").run(now - 86400000);
+  const save = db.prepare(
+    "INSERT OR REPLACE INTO live_results(id,checked) VALUES(?,?)",
+  );
+  for (const id of ids) save.run(id, now);
+}
+export function recentLiveId(id: unknown) {
+  return (
+    typeof id === "string" &&
+    !!shopDb()
+      .prepare("SELECT 1 FROM live_results WHERE id=? AND checked>=?")
+      .get(id, Date.now() - 86400000)
+  );
+}
 const rates = new Map<string, number>();
 let minute = 0;
-export async function readShopBody(req: Request, limit: number) {
+export function allowShopRequest(req: Request, limit: number) {
   const now = Math.floor(Date.now() / 60000);
   if (now !== minute) {
     rates.clear();
@@ -59,9 +79,13 @@ export async function readShopBody(req: Request, limit: number) {
     "local";
   const key = String(limit) + createHash("sha256").update(ip).digest("hex");
   const n = rates.get(key) ?? 0;
-  if (n >= limit || rates.size > 12000) return null;
+  if (n >= limit || rates.size > 12000) return false;
   rates.set(key, n + 1);
+  return true;
+}
+export async function readShopBody(req: Request, limit: number) {
   if (
+    !allowShopRequest(req, limit) ||
     req.headers.get("sec-fetch-site") === "cross-site" ||
     !req.headers.get("content-type")?.startsWith("application/json") ||
     Number(req.headers.get("content-length")) > 1400

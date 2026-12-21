@@ -3,35 +3,83 @@
 import { useEffect, useState } from "react";
 import type { Quote } from "@/lib/shopping";
 
-export function useQuotes(ids: string[], auto = false) {
-  const query =
-    (auto && ids.length ? "auto=1&" : "") +
-    ids.map((id) => "id=" + encodeURIComponent(id)).join("&");
-  const [state, setState] = useState<{ query: string; rows: Quote[] }>();
+// /api/workbench/offers accepts no more than six catalog IDs. Only continue when
+// earlier pages could not fill this batch within the requested ceiling.
+export function useQuotes(
+  ids: string[],
+  auto = false,
+  budget?: number,
+  limit = Infinity,
+) {
+  const query = ids.join(",");
+  const key = JSON.stringify([query, auto, budget, limit]);
+  const [state, setState] = useState<{
+    key: string;
+    rows: Quote[];
+    checked: string[];
+    failed: boolean;
+  }>();
   const [attempt, refresh] = useState(0);
   useEffect(() => {
     if (!query) return;
     const abort = new AbortController();
-    setState((prev) => (prev?.query === query ? prev : undefined));
-    fetch("/api/workbench/offers?" + query, {
-      signal: AbortSignal.any([abort.signal, AbortSignal.timeout(7000)]),
-    })
-      .then(async (res) => (res.ok ? ((await res.json()) as Quote[]) : []))
-      .catch(() => [])
-      .then((rows) => {
-        if (!abort.signal.aborted) setState({ query, rows });
-      });
-    return () => abort.abort();
-  }, [query, attempt]);
-  useEffect(() => {
-    if (!query) return;
+    const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(9500)]);
+    const list = query.split(",");
+    async function load() {
+      const rows: Quote[] = [];
+      const checked: string[] = [];
+      let failed = false;
+      try {
+        for (let start = 0; start < list.length; start += 6) {
+          const chunk = list.slice(start, start + 6);
+          const params = new URLSearchParams();
+          if (auto) params.set("auto", "1");
+          for (const id of chunk) params.append("id", id);
+          const res = await fetch("/api/workbench/offers?" + params, {
+            signal,
+            cache: "no-store",
+          });
+          if (!res.ok) throw Error();
+          const data = await res.json();
+          if (!Array.isArray(data)) throw Error();
+          rows.push(
+            ...data.filter(
+              (q) =>
+                q &&
+                chunk.includes(q.id) &&
+                Number.isFinite(q.price) &&
+                q.price > 0 &&
+                (!auto || q.source === "licensed"),
+            ),
+          );
+          checked.push(...chunk);
+          if (
+            rows.filter((q) => q.price <= (budget ?? Infinity)).length >= limit
+          )
+            break;
+        }
+      } catch {
+        failed = true;
+      }
+      if (!abort.signal.aborted) setState({ key, rows, checked, failed });
+    }
+    void load();
     const refreshOnReturn = () => refresh((n) => n + 1);
     window.addEventListener("focus", refreshOnReturn);
-    return () => window.removeEventListener("focus", refreshOnReturn);
-  }, [query]);
+    return () => {
+      abort.abort();
+      window.removeEventListener("focus", refreshOnReturn);
+    };
+  }, [query, key, attempt, auto, budget, limit]);
+  const current = state?.key === key ? state : undefined;
   return {
-    rows: state?.query === query ? state.rows : [],
-    loading: !!query && state?.query !== query,
-    retry: () => refresh((n) => n + 1),
+    rows: current?.rows ?? [],
+    checked: current?.checked ?? [],
+    failed: current?.failed ?? false,
+    loading: !!query && !current,
+    retry: () => {
+      setState(undefined);
+      refresh((n) => n + 1);
+    },
   };
 }

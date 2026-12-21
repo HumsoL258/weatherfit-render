@@ -46,6 +46,7 @@ const dir = process.env.WF_SHOTS;
       await p.waitForTimeout(450);
     };
     await p.waitForTimeout(850);
+    await button("灵感提问").click();
     await button("下周面试，想买件外套，预算300元").click();
     await cards.first().waitFor();
     await p.locator(".source-switch").waitFor();

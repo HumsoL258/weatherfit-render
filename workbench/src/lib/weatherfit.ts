@@ -110,6 +110,8 @@ export interface Garment {
   style: Style;
   image?: string;
   available: boolean;
+  unavailableReason?: "送洗" | "收纳";
+  purchasedOn?: string;
   material?: Material;
   seasons?: Season[];
   price?: number;
@@ -147,6 +149,8 @@ export interface Wish {
   category: Category;
   image?: string;
   externalId?: string;
+  live?: boolean;
+  unlinked?: boolean;
   isSearch?: boolean;
 }
 
@@ -378,6 +382,12 @@ function styleSignals(notes: string | undefined) {
 }
 
 export interface Intent {
+  onlyOwned?: boolean;
+  tone?: Style;
+  differentColor?: boolean;
+  blockedIds?: string[];
+  preferredIds?: string[];
+  avoidRecent?: boolean;
   occasion: Occasion | null;
   dayOffset: number;
   outdoor: boolean;
@@ -393,8 +403,8 @@ export function localIntent(message: string): Intent {
   const category = (text: string): Category | null => {
     if (/外套|风衣|大衣|西装(?!裤)|开衫|夹克/.test(text)) return "外套";
     if (/裤|裙|下装/.test(text)) return "下装";
-    if (/鞋/.test(text)) return "鞋履";
-    if (/上衣|上装|毛衣|衬衫/.test(text)) return "上装";
+    if (/鞋|靴/.test(text)) return "鞋履";
+    if (/上衣|上装|毛衣|衬衫|针织|卫衣|短袖|T恤/.test(text)) return "上装";
     if (/包|配饰/.test(text)) return "配饰";
     return null;
   };
@@ -447,6 +457,24 @@ export function localIntent(message: string): Intent {
   };
 }
 
+export function matchesTerm(item: Garment, term: string) {
+  const key = term
+    .replace(/^(这件|这条|这双|那个|那件|那条|那双)/, "")
+    .replace(/(了|吧|啦|哦|的|一点)+$/, "")
+    .replace(/色$/, "");
+  return (
+    !!key &&
+    (item.name.includes(key) ||
+      item.color.includes(key) ||
+      item.category === key ||
+      (key === "上衣" && item.category === "上装") ||
+      (key === "鞋" && item.category === "鞋履"))
+  );
+}
+export const isDress = (item: Garment) =>
+  /连衣裙|连身裙|吊带裙|背心裙/.test(item.name) &&
+  ["上装", "下装"].includes(item.category);
+
 export function buildOutfit({
   garments,
   weather,
@@ -459,6 +487,7 @@ export function buildOutfit({
   revision = 0,
   selections = [],
   feedback = [],
+  recent = [],
 }: {
   garments: Garment[];
   weather: Weather;
@@ -471,6 +500,7 @@ export function buildOutfit({
   revision?: number;
   selections?: string[];
   feedback?: GarmentFeedback[];
+  recent?: string[][];
 }) {
   const dayPlans = plans
     .filter((plan) => plan.date === date)
@@ -495,7 +525,9 @@ export function buildOutfit({
     feels,
     ...forPlan.flatMap((point) => (point ? [point.feels] : [])),
   );
-  const rain = forPlan.some((point) => (point?.rain ?? 0) >= 55);
+  const rain =
+    weather.source !== "sample" &&
+    forPlan.some((point) => (point?.rain ?? 0) >= 55);
   const occasion =
     intent.occasion ??
     dayPlans.find((plan) => plan.occasion === "正式会面")?.occasion ??
@@ -546,8 +578,14 @@ export function buildOutfit({
     "下装",
     ...(!home ? ["鞋履"] : []),
   ] as Category[];
+  const excluded = (item: Garment) =>
+    (intent.onlyOwned && item.image?.startsWith("/fashion/")) ||
+    intent.blockedIds?.includes(item.id) ||
+    intent.excludes.some((term) => matchesTerm(item, term));
   const fixedItems = locked.flatMap((id) =>
-    garments.filter((item) => item.id === id && item.available),
+    garments.filter(
+      (item) => item.id === id && item.available && !excluded(item),
+    ),
   );
   const slots = [
     ...new Set([
@@ -556,13 +594,6 @@ export function buildOutfit({
       ...(intent.change ? [intent.change] : []),
     ]),
   ];
-  const excluded = (item: Garment) =>
-    intent.excludes.some(
-      (term) =>
-        item.name.includes(term) ||
-        item.color.includes(term) ||
-        item.category === term,
-    );
   const signals = styleSignals(preferences.styleNotes);
   const score = (item: Garment) => {
     const garmentText = `${item.name} ${item.material ?? ""}`;
@@ -596,6 +627,8 @@ export function buildOutfit({
         ? 1
         : 0;
     return (
+      (item.style === intent.tone ? 4 : 0) +
+      (intent.preferredIds?.includes(item.id) ? 1.7 : 0) +
       (item.style === style ? 1.4 : 0) -
       Math.abs(item.warmth - target) * (item.category === "外套" ? 2.5 : 1.8) +
       ventilation +
@@ -625,12 +658,19 @@ export function buildOutfit({
   };
   const missing: Category[] = [];
   const options: Garment[][] = [];
-  const items = slots.flatMap((slot) => {
+  let items = slots.flatMap((slot) => {
     const available = garments.filter(
       (item) =>
         item.category === slot &&
         item.available &&
         !excluded(item) &&
+        !fixedItems.some(
+          (g) =>
+            g.category !== slot &&
+            ["上装", "下装"].includes(g.category) &&
+            ["上装", "下装"].includes(slot) &&
+            (isDress(g) || isDress(item)),
+        ) &&
         (!dislike.has(item.id) || locked.includes(item.id)),
     );
     const previous = current?.find((item) => item.category === slot);
@@ -644,10 +684,22 @@ export function buildOutfit({
           (intent.lock === slot || (intent.change && intent.change !== slot)),
       );
     const candidates = [...available].sort((a, b) => score(b) - score(a));
+    const alternatives = candidates.filter(
+      (item) =>
+        item.id !== previous?.id &&
+        (!intent.differentColor ||
+          (!!item.color &&
+            !!previous?.color &&
+            ![item.color, previous.color].includes("未标注") &&
+            item.color.replace(/色$/, "") !==
+              previous.color.replace(/色$/, ""))),
+    );
     const choices = fixed
       ? [fixed]
-      : intent.change === slot && candidates.length > 1
-        ? candidates.filter((item) => item.id !== previous?.id)
+      : intent.change === slot && previous
+        ? alternatives.length
+          ? alternatives
+          : candidates.filter((item) => item.id === previous.id)
         : candidates;
     if (choices.length) options.push(choices);
     const chosen =
@@ -656,6 +708,59 @@ export function buildOutfit({
     if (!chosen) missing.push(slot);
     return chosen ? [chosen] : [];
   });
+  // Don't trade a hard constraint for novelty. Change one core piece at most.
+  if (
+    !selections.length &&
+    !revision &&
+    !intent.change &&
+    recent.length &&
+    intent.avoidRecent !== false
+  ) {
+    const repeated = (look: Garment[]) => {
+      const core = look.filter(
+        (item) => item.category === "上装" || item.category === "下装",
+      );
+      return (
+        core.length > 0 &&
+        recent.some((ids) => core.every((item) => ids.includes(item.id)))
+      );
+    };
+    if (repeated(items)) {
+      for (const group of options) {
+        const alt = group
+          .slice(1)
+          .find(
+            (g) =>
+              (g.category === "上装" || g.category === "下装") &&
+              score(group[0]) - score(g) <= 2 &&
+              !repeated(
+                items.map((old) => (old.category === g.category ? g : old)),
+              ),
+          );
+        if (alt) {
+          items = items.map((old) =>
+            old.category === alt.category ? alt : old,
+          );
+          break;
+        }
+      }
+    }
+  }
+  const onePiece = items.find(isDress);
+  if (onePiece) {
+    const other = onePiece.category === "上装" ? "下装" : "上装";
+    if (
+      !items.some((item) => item.category === other && locked.includes(item.id))
+    ) {
+      items = items.filter((item) => item.category !== other);
+      const otherGroup = options.findIndex(
+        (group) => group[0].category === other,
+      );
+      if (otherGroup >= 0) options.splice(otherGroup, 1);
+      const idx = missing.indexOf(other);
+      if (idx >= 0) missing.splice(idx, 1);
+    }
+  }
   const outer = items.find((item) => item.category === "外套");
   const reason = home
     ? "优先柔软、活动方便的居家单品，鞋履可按需要自选。"
@@ -667,7 +772,13 @@ export function buildOutfit({
           ? "优先舒适、容易叠穿和重复搭配的单品。"
           : occasion === "约会聚餐" || occasion === "聚会派对"
             ? "优先协调好搭的单品，外层可随室内外温度调整。"
-            : "兼顾出门时的体感与日间活动，优先选衣橱里容易搭配的单品。";
+            : rain
+              ? "出门带把伞，裤脚别拖地，鞋子尽量选防滑的。"
+              : outer
+                ? "出门穿上外套，进到暖和的室内就脱下。"
+                : high >= 24
+                  ? "白天穿轻薄一层，空调房里可加件薄衫。"
+                  : "通勤时留点活动余量，坐下也要舒服。";
   const thermal =
     high >= 30
       ? `行程最高体感约 ${Math.round(high)}°，热的时候保持轻薄单层，优先透气面料。`
@@ -719,23 +830,28 @@ export function parseProductLink(
       ),
     );
     const host = url.hostname;
-    // Search collections can be saved separately, but should never be imported as a garment.
+    // Search results, account prompts and JD rate-limit redirects are not
+    // products, even when the redirect contains the original item URL.
     if (
       [
         "search.jd.com",
+        "pc-frequent-pro.pf.jd.com",
         "s.taobao.com",
         "list.tmall.com",
         "category.vip.com",
       ].includes(host) ||
-      /^\/search(?:[_.\/-]|$)/i.test(url.pathname) ||
+      /^(?:passport|login|captcha|verify)\./i.test(host) ||
+      /^\/(?:search|login|captcha)(?:[_.\/-]|$)/i.test(url.pathname) ||
+      (host === "www.jd.com" && url.pathname === "/") ||
       (url.pathname === "/" && !url.search)
     )
       return null;
     const domain = (value: string) =>
       host === value || host.endsWith(`.${value}`);
     const market =
-      host === "www.hm.com.cn" &&
-      url.pathname === "/items/espier-detail" &&
+      ((host === "www.hm.com.cn" && url.pathname === "/items/espier-detail") ||
+        (host === "m.hm.com.cn" &&
+          url.pathname === "/pages/item/espier-detail")) &&
       (/^\d{10}$/.test(url.searchParams.get("article_number") || "") ||
         /^\d{5,12}$/.test(url.searchParams.get("id") || ""))
         ? "H&M"

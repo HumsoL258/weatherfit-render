@@ -90,7 +90,13 @@ export function stylistContext(inputs: Inputs, logs: WearLog[]) {
     schedule,
     forecast,
     currentWeather: live && date === localDate() ? weather.current : undefined,
-    style: preferences.style,
+    style: intent.tone ?? preferences.style,
+    currentRequest: {
+      onlyOwned: !!intent.onlyOwned,
+      locked: inputs.locked,
+      exclude: intent.excludes,
+      keepOthers: intent.change,
+    },
     styleNotes: preferences.styleNotes?.slice(0, 500),
     sensitivity: preferences.sensitivity,
     feelings: logs

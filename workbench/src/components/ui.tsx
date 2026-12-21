@@ -1,7 +1,7 @@
 "use client";
 
 import { canFit } from "@/lib/wish-fitting";
-import { sameProduct, productId } from "@/lib/product-key";
+import { sameProduct, productId, productDestination } from "@/lib/product-key";
 import type { Tracker, Control } from "./shop-study";
 import { useQuotes } from "./use-quotes";
 import { createPortal } from "react-dom";
@@ -28,12 +28,15 @@ import {
   ScanLine,
   ImagePlus,
   LockKeyhole,
+  LockKeyholeOpen,
+  ArrowLeftRight,
   Shirt,
   Sun,
   Wind,
   X,
 } from "lucide-react";
 import {
+  parseProductLink,
   pointsForDay,
   weatherName,
   type Garment,
@@ -276,14 +279,18 @@ export function OutfitItem({
   locked,
   onOpen,
   onLock,
+  onSwap,
+  busy,
 }: {
   item: Garment;
   locked: boolean;
   onOpen: () => void;
   onLock: () => void;
+  onSwap: () => void;
+  busy: boolean;
 }) {
   return (
-    <article className="garment-card">
+    <article className="garment-card" data-locked={locked}>
       <button
         className="garment-target"
         onClick={onOpen}
@@ -300,10 +307,20 @@ export function OutfitItem({
       <button
         className={`photo-action ${locked ? "photo-action-active" : ""}`}
         onClick={onLock}
+        title={locked ? "解锁单品" : "锁定这件，换搭时保留"}
         aria-label={`${locked ? "解锁" : "锁定"}${item.name}`}
         aria-pressed={locked}
       >
-        <LockKeyhole size={15} />
+        {locked ? <LockKeyhole size={16} /> : <LockKeyholeOpen size={16} />}
+      </button>
+      <button
+        className="swap-piece"
+        disabled={busy || locked}
+        aria-label={"只换" + item.category}
+        title={locked ? "先解锁再换" : "只换" + item.category}
+        onClick={onSwap}
+      >
+        <ArrowLeftRight size={16} />
       </button>
     </article>
   );
@@ -320,10 +337,12 @@ export function ProductPhoto({
   name,
   images,
   compact = false,
+  fallback,
 }: {
   name: string;
   images: string[];
   compact?: boolean;
+  fallback?: ReactNode;
 }) {
   const [failed, setFailed] = useState<string[]>([]);
   const [active, setActive] = useState<string>();
@@ -335,6 +354,7 @@ export function ProductPhoto({
   const error = (src: string) =>
     setFailed((prev) => (prev.includes(src) ? prev : [...prev, src]));
   const gallery = available.length > 1;
+  if (!current && fallback) return fallback;
   if (!current)
     return (
       <span
@@ -449,7 +469,7 @@ export function ProductNumber({
       <code>{sku}</code>
       <div aria-live="polite">
         {state === "ready"
-          ? "直链可能跳到首页或要求登录，可在京东搜编号。"
+          ? "若页面受限，复制编号到京东 App 搜索。"
           : (state === "manual" ? "请长按或选中编号复制。" : "编号已复制。") +
             "在京东搜索后核对 " +
             shop +
@@ -492,15 +512,44 @@ function resolveWish(
   rows: ReturnType<typeof useQuotes>["rows"],
   jdLoading: boolean,
 ) {
-  const external = item.externalId
-    ? control?.brands?.find(
-        (o) => o.id === item.externalId && sameProduct(o.url, item.url),
-      )
-    : undefined;
+  const external =
+    item.externalId && !item.live
+      ? control?.brands?.find(
+          (o) => o.id === item.externalId && sameProduct(o.url, item.url),
+        )
+      : undefined;
   const loading = item.externalId ? !control : jdLoading;
   const reference = external ?? rows[0];
-  const images =
-    source && (!rows[0] || rows[0].imageUse === "none")
+  // A saved live result can retain its original product link. Its old price
+  // is never a current quote or a basis for a verified spending decision.
+  const canOpenSaved = !!(
+    item.live &&
+    item.externalId &&
+    control &&
+    !control.disabled &&
+    !control.liveDisabled &&
+    !control.blocked.includes(item.externalId) &&
+    (item.market === "京东" || !control.brandsDisabled) &&
+    parseProductLink(item.url)?.market === item.market
+  );
+  const canShowSaved = !!(
+    canOpenSaved &&
+    control?.publicImages &&
+    item.image &&
+    /^https:\/\/(?:asset\.hm\.com\.cn\/media\/catalog\/product\/|img\d{1,2}\.360buyimg\.com\/n1\/)/.test(
+      item.image,
+    )
+  );
+  const images = item.externalId
+    ? wishImages(
+        item,
+        canShowSaved && item.image
+          ? [item.image]
+          : external?.image
+            ? [external.image]
+            : [],
+      )
+    : source && (!rows[0] || rows[0].imageUse === "none")
       ? item.image?.startsWith("data:")
         ? [item.image]
         : []
@@ -526,6 +575,7 @@ function resolveWish(
     reference,
     images,
     withPhoto,
+    canOpenSaved,
     price,
     missing,
     verified,
@@ -560,6 +610,7 @@ export function WishCard({
     reference,
     images,
     withPhoto,
+    canOpenSaved,
     price,
     missing,
   } = useWishOffer(item, control);
@@ -574,12 +625,14 @@ export function WishCard({
       </div>
       <div className="wish-content">
         <small>
-          {item.market}
-          {item.isSearch
-            ? " · 搜索收藏"
-            : item.chosen
-              ? " · 已选搭配"
-              : " · 商品链接"}
+          {item.unlinked ? "手动记录" : item.market}
+          {item.unlinked
+            ? ""
+            : item.isSearch
+              ? " · 搜索收藏"
+              : item.chosen
+                ? " · 已选搭配"
+                : " · 商品链接"}
           {(reference?.ad || reference?.commission) && " · 广告"}
         </small>
         <h3>{item.name}</h3>
@@ -603,7 +656,12 @@ export function WishCard({
             item.price != null &&
             " · 手填 ¥" + item.price}
           {!item.checked && source && price != null && " · 参考 ¥" + price}
+          {item.live &&
+            item.checked &&
+            item.price != null &&
+            " · 收藏时 ¥" + item.price + " · 下单前请复核"}
           {item.checked &&
+            !item.live &&
             (loading
               ? " · 核对中…"
               : missing
@@ -622,7 +680,7 @@ export function WishCard({
           />
         )}
         <div className="wish-actions">
-          {!missing && (
+          {item.url && !item.unlinked && (!missing || canOpenSaved) && (
             <a
               target="_blank"
               rel="noreferrer"
@@ -631,13 +689,13 @@ export function WishCard({
                 if (item.origin)
                   track("open", productId(item.url), 0, "", item.origin);
               }}
-              href={item.url}
+              href={item.isSearch ? item.url : productDestination(item.url)}
             >
               {item.isSearch ? "打开搜索" : "打开商品"}
               <ExternalLink size={14} />
             </a>
           )}
-          {missing && !loading && onReplace && (
+          {missing && !canOpenSaved && !loading && onReplace && (
             <button className="text-button" onClick={() => onReplace(item)}>
               找替代款
             </button>

@@ -1,5 +1,5 @@
-// node scripts/check-brand-products.mjs [--offline] [商品 ID ...]
-// 线上核验需要 Playwright 和 Chromium（Windows 默认 Edge），不写回目录或授权状态。
+// node scripts/check-brand-products.mjs [--offline | --refresh] [商品 ID ...]
+// 仅 --refresh 写回官网核验结果。网络故障不续期，明确失效的单品立即暂停。
 import assert from "node:assert/strict";
 import { readFileSync, writeFileSync, renameSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -18,6 +18,17 @@ const requested = process.argv
   .filter((arg) => arg !== "--offline" && arg !== "--refresh");
 const ids = new Set();
 const urls = new Set();
+
+// Public product photos are references for an explicit lookup only. Keep
+// the merchant URL, never a cached copy or a gallery/recommendation URL.
+function productImage(brand, value) {
+  if (typeof value !== "string" || value.length > 600) return false;
+  const path =
+    brand === "ZARA"
+      ? /^https:\/\/static\.zara\.cn\/assets\/public\/[a-zA-Z0-9_\/-]+\.jpe?g(?:\?[a-zA-Z0-9_=&-]+)?$/
+      : /^https:\/\/asset\.hm\.com\.cn\/media\/catalog\/product\/[a-zA-Z0-9_\/-]+\.jpe?g(?:\?[a-zA-Z0-9_/=,&-]+)?$/;
+  return path.test(value);
+}
 
 assert(Array.isArray(items) && items.length > 0, "目录为空");
 for (const row of items) {
@@ -39,8 +50,9 @@ for (const row of items) {
       url,
       /^https:\/\/www\.zara\.cn\/cn\/zh\/[^/?#\\]+-p\d{8}\.html$/,
     );
+    // Footwear and bags use a leading 1 in place of the apparel prefix 0.
     assert(
-      url.endsWith("-p0" + code.slice(0, 7) + ".html"),
+      new RegExp("-p[01]" + code.slice(0, 7) + "\\.html$").test(url),
       "货号与链接不符 " + id,
     );
   } else {
@@ -53,6 +65,7 @@ for (const row of items) {
     );
   }
   assert.equal(new URL(url).href, url);
+  if (row.image) assert(productImage(brand, row.image), "商品图来源错误 " + id);
   ids.add(id);
   urls.add(url);
 }
@@ -162,10 +175,18 @@ function readDetail() {
         (el) =>
           el.offsetWidth &&
           !el.matches(".disabled,[aria-disabled=true]") &&
-          /1[5-9]\d\/\d{2,3}[AB]\s*\([XSML]+\)/.test(el.textContent),
+          // Apparel uses letter or numeric sizes, shoes use millimetres and EU sizes.
+          /^(?:1[5-9]\d\/\d{2,3}[AB]\s*\((?:[XSML]+|[3-6]\dT?)\)|2[2-9]\d\(\d(?:\.\d)?\)\s*\((?:3[5-9]|4\d)\))$/.test(
+            el.textContent.trim(),
+          ),
       );
   const unavailable =
     /售罄|已下架|商品不存在|已售完|通知我|到货通知|coming soon/i.test(detail);
+  // The first full-size H&M product image belongs to the selected article.
+  // Only use the selected colour's own gallery or its social preview on ZARA.
+  const image = zara
+    ? document.querySelector('meta[property="og:image"]')?.content
+    : document.querySelector(".goods-img img.foreground-image")?.currentSrc;
   return {
     sku,
     name,
@@ -174,8 +195,22 @@ function readDetail() {
     purchase,
     stock,
     unavailable,
+    image,
     identity: detail.includes(name) && detail.includes(color),
   };
+}
+
+async function verifyImage(page, url) {
+  return page.evaluate(async (src) => {
+    const image = new Image();
+    image.referrerPolicy = "no-referrer";
+    image.src = src;
+    const decoded = await Promise.race([
+      image.decode().then(() => true, () => false),
+      new Promise((resolve) => setTimeout(() => resolve(false), 6500)),
+    ]);
+    return decoded && image.naturalWidth >= 240 && image.naturalHeight >= 240;
+  }, url);
 }
 
 async function checkOnline(rows) {
@@ -184,13 +219,15 @@ async function checkOnline(rows) {
   });
   const blocked = new Set();
   const rules = new Map();
-  let good = 0;
+  let good = 0,
+    modified = false;
   try {
     const page = await browser.newPage({ locale: "zh-CN" });
+    const preview = await browser.newPage();
     for (const row of rows) {
       const { origin, pathname, search } = new URL(row.url);
       try {
-        assert(!blocked.has(origin), "该站本轮已暂停");
+        if (blocked.has(origin)) continue;
         if (!rules.has(origin)) rules.set(origin, await rulesFor(origin));
         assert(
           !rules.get(origin).some((r) => r.test(pathname + search)),
@@ -201,6 +238,10 @@ async function checkOnline(rows) {
           timeout: 18000,
         });
         if ([401, 403, 429].includes(response?.status())) blocked.add(origin);
+        if (response?.status() === 404 || response?.status() === 410) {
+          row.unavailable = true;
+          modified = true;
+        }
         assert(response?.ok(), "HTTP " + response?.status());
         await wait(2000);
         if (
@@ -212,6 +253,23 @@ async function checkOnline(rows) {
         }
         assert.equal(page.url(), row.url, "发生跳转，需人工复核");
         const current = await page.evaluate(readDetail);
+        // A timeout or an empty page is not evidence of a delisting. Only
+        // suspend an identified listing, with no changes to the stored price.
+        if (
+          current.unavailable ||
+          (current.identity &&
+            current.sku &&
+            current.price > 0 &&
+            (current.sku !== row.sku ||
+              current.name !== row.name ||
+              current.color !== row.color ||
+              current.price !== row.price ||
+              !current.stock ||
+              !current.purchase))
+        ) {
+          row.unavailable = true;
+          modified = true;
+        }
         assert(!current.unavailable, "售罄、下架或待补货");
         for (const key of ["sku", "name", "color", "price"]) {
           assert.equal(
@@ -224,9 +282,20 @@ async function checkOnline(rows) {
           current.identity && current.purchase && current.stock,
           "商品、可选尺码或购买入口未核实",
         );
+        if (
+          productImage(row.brand, current.image) &&
+          (await verifyImage(preview, current.image))
+        ) {
+          row.image = current.image;
+        } else {
+          delete row.image;
+          console.warn("官网主图暂不可用", row.id);
+        }
         console.log("通过", row.id, row.name, row.color, "¥" + row.price);
         good++;
         row.checked = new Date().toISOString();
+        delete row.unavailable;
+        modified = true;
       } catch (error) {
         if (!rules.has(origin)) blocked.add(origin);
         console.error(
@@ -245,28 +314,30 @@ async function checkOnline(rows) {
     new Date().toISOString(),
     "官网核验通过 " + good + "/" + rows.length + "，仅反映核验时页面状态",
   );
+  return modified;
 }
 
 const refresh = process.argv.includes("--refresh");
-if (refresh)
-  assert(
-    !process.argv.includes("--offline") && !requested.length,
-    "更新时间需要整批联网核验",
-  );
-if (!process.argv.includes("--offline")) {
-  await checkOnline(
+const offline = process.argv.includes("--offline");
+assert(!(refresh && offline), "更新时间需要联网核验");
+const modified =
+  !offline &&
+  (await checkOnline(
     items.filter((row) => !requested.length || requested.includes(row.id)),
-  );
-}
-
-if (refresh && !process.exitCode) {
+  ));
+if (refresh && modified) {
   const path = new URL("../shared/brand-products.json", import.meta.url);
   const tmp = new URL("./brand-products-" + process.pid + ".tmp", path);
   writeFileSync(
     tmp,
     JSON.stringify(
       {
-        checked: new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10),
+        checked: new Date(
+          Math.max(...items.map((row) => Date.parse(row.checked))) +
+            8 * 3600_000,
+        )
+          .toISOString()
+          .slice(0, 10),
         items,
       },
       null,

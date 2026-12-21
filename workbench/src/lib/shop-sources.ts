@@ -22,6 +22,21 @@ function limited(v: unknown, max = 70): v is string {
     !/[\u0000-\u001f<>]/.test(v)
   );
 }
+
+// Only product photos from the reviewed brand catalogue can be embedded.
+// Partner feeds have a separate scope for images.
+function brandPhoto(market: string, value: unknown) {
+  if (
+    process.env.WEATHERFIT_PUBLIC_IMAGES_DISABLED === "1" ||
+    !limited(value, 1200)
+  )
+    return;
+  const prefix =
+    market === "H&M"
+      ? "https://asset.hm.com.cn/media/catalog/product/"
+      : "https://static.zara.cn/assets/public/";
+  if (value.startsWith(prefix) && !/[\\\s#]|\.\./.test(value)) return value;
+}
 function normalize(
   row: Raw,
   now: number,
@@ -61,7 +76,11 @@ function normalize(
       !limited(row.shop)
     )
       return;
-  } else if (!["ZARA", "H&M"].includes(market) || id.startsWith("partner-"))
+  } else if (
+    row.unavailable === true ||
+    !["ZARA", "H&M"].includes(market) ||
+    id.startsWith("partner-")
+  )
     return;
   return {
     id,
@@ -75,6 +94,7 @@ function normalize(
     price,
     market: market as Market,
     checked,
+    image: official ? undefined : brandPhoto(market, row.image),
     shop: official ? String(row.shop) : market + " 中国官网",
     variant: limited(row.variant) ? row.variant : color + " · 规格请在店内核对",
     ad: official && row.ad === true,

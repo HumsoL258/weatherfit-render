@@ -182,7 +182,7 @@ export async function openAlbumVision() {
   }
 
   return {
-    async detect(file: File): Promise<DetectedGarment[]> {
+    async detect(file: File, allowPartial = false): Promise<DetectedGarment[]> {
       const source = await readPhoto(file);
       const landmarks = pose?.detect(source).landmarks[0];
       const hips = [landmarks?.[23], landmarks?.[24]];
@@ -208,7 +208,8 @@ export async function openAlbumVision() {
             waist > source.height * 0.22 &&
             waist < source.height * 0.85 &&
             shouldersVisible &&
-            knee !== undefined
+            (knee !== undefined ||
+              (allowPartial && waist < source.height * 0.77))
           ) {
             const parts = [
               maskedItem(

@@ -79,7 +79,7 @@ export async function POST(request: Request) {
           ...external,
           externalId: external.id,
           title: external.name,
-          imageUse: "none",
+          imageUse: external.image ? "reference" : "none",
           tryOnAllowed: false,
           message: "已匹配在册商品。请核对货号和款色，价格以店内为准。",
         });

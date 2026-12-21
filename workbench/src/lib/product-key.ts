@@ -9,7 +9,10 @@ export function productKey(input: string) {
     const q = url.searchParams;
     const variant =
       q.get("skuId") || q.get("sku_id") || q.get("sku") || q.get("spec_id");
-    if (host === "www.hm.com.cn" && path === "/items/espier-detail") {
+    if (
+      (host === "www.hm.com.cn" && path === "/items/espier-detail") ||
+      (host === "m.hm.com.cn" && path === "/pages/item/espier-detail")
+    ) {
       const number = q.get("article_number") || q.get("id");
       if (number && /^\d+$/.test(number)) return "hm/" + number;
     }
@@ -52,6 +55,24 @@ export function productKey(input: string) {
 }
 export const sameProduct = (a: string | undefined, b: string) =>
   !!a && productKey(a) === productKey(b);
+
+// The reviewed JD desktop URL remains the quote/audit identity. Visitor links
+// use the retail SKU page instead. Never guess a SKU for an unknown variant,
+// a third-party shop, a search page or a short link.
+export function productDestination(input: string): string {
+  if (
+    !/^https:\/\/item\.jd\.com\/(?:product\/)?[\w-]+\.html(?:[?#]|$)/i.test(
+      input,
+    )
+  )
+    return input;
+  const key = productKey(input);
+  const row = catalog.items.find((item) => key === "jd/" + item.id);
+  return row && /^\d{8,16}$/.test(row.sku)
+    ? "https://item.m.jd.com/product/" + row.sku + ".html"
+    : input;
+}
+
 export function productId(link?: string) {
   const key = productKey(link || "");
   return key.startsWith("jd/") ? key.split("/")[1] : undefined;

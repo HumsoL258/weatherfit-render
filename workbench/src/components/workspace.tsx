@@ -1,12 +1,39 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type FormEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   interpret,
   stylistContext,
   validateAdvice,
   type Advice,
 } from "@/lib/stylist";
+import {
+  draftWeek,
+  nextTurn,
+  explain,
+  withMemory,
+  noMemory,
+  variations,
+  type Step,
+  type Journal,
+} from "@/lib/conversation";
+import {
+  ConversationBar,
+  MemoryEditor,
+  AnchorPicker,
+  CompareLooks,
+  Mirror,
+} from "./assistant";
+import "./assistant.css";
+import "./today.css";
+import {
+  Layers,
+  Lightbulb,
+  Ellipsis,
+  Ruler,
+  Share2,
+  Camera,
+} from "lucide-react";
 import { fetchForecast } from "@/lib/open-meteo";
 import { readWorkspace, writeWorkspace } from "@/lib/browser-storage";
 import {
@@ -26,7 +53,6 @@ import {
   History,
   Images,
   Link2,
-  LoaderCircle,
   Luggage,
   MapPin,
   Plus,
@@ -39,7 +65,6 @@ import {
   Sun,
   ThumbsDown,
   ThumbsUp,
-  UserRound,
   X,
 } from "lucide-react";
 import {
@@ -76,6 +101,7 @@ import {
   Logo,
   OutfitItem,
   WeatherPanel,
+  WeatherIcon,
   WishCard,
   ProductPhoto,
   wishImages,
@@ -85,12 +111,15 @@ import { keyOf, updateTrials } from "@/lib/try-on-session";
 import { TryOnEditor, PurchaseTools } from "./try-on-editor";
 import "./purchase-advisor.css";
 import { AlbumImport } from "./album-import";
-import { OfferPanel } from "./offer-panel";
+import { OfferPanel, batchCommand, type OfferActions } from "./offer-panel";
 import { useStudy } from "./shop-study";
 import { PrepareLook, ShareLook } from "./shop-tools";
 import { canFit, garmentFromWish } from "@/lib/wish-fitting";
 import { sameProduct, productId } from "@/lib/product-key";
-import { initialShop, isExample, parseShop } from "@/lib/shopping";
+import { initialShop, isExample, type ShopRequest } from "@/lib/shopping";
+import { liveCommand } from "@/lib/live-query";
+import { describeShop, outfitKey } from "@/lib/shop-planner";
+import { useShopPlan } from "./use-shop-plan";
 import { FitPreview } from "./fit-preview";
 import { Insights, PackingEditor } from "./wardrobe-tools";
 import {
@@ -108,19 +137,23 @@ const screens = [
 ] as const;
 type Screen = (typeof screens)[number]["id"] | "insights";
 type Overlay =
+  | { kind: "tools" | "prompts" | "weather" }
+  | { kind: "mirror" | "anchor" | "memory" }
   | { kind: "garment"; item?: Garment; fromWish?: string }
   | { kind: "plan"; item?: Plan }
   | { kind: "try-on"; initialId?: string; initialExtras?: string[] }
   | { kind: "advice"; item: Wish }
+  | { kind: "wish"; initialText?: string }
   | { kind: "compare"; item: Wish; images?: string[] }
   | { kind: "prepare"; date?: string }
   | { kind: "share"; group: Garment[]; category?: Category }
   | { kind: "feedback"; items: Garment[]; scene: Occasion }
   | {
-      kind:
-        "wish" | "city" | "help" | "travel" | "album" | "fitting" | "packing";
+      kind: "city" | "help" | "travel" | "album" | "fitting" | "packing";
     };
 type Data = {
+  selection?: { ids: string[]; date: string; scene: Occasion };
+  journal?: Journal;
   wardrobe: Garment[];
   plans: Plan[];
   wishes: Wish[];
@@ -170,7 +203,17 @@ function put<T extends { id: string }>(items: T[], item: T) {
     : [...items, item];
 }
 
-export default function Workspace({ initialDay }: { initialDay: string }) {
+export type AndroidHost = {
+  openLegacy: () => void;
+  listen: (receive: (text: string) => void) => () => void;
+};
+export default function Workspace({
+  initialDay,
+  android,
+}: {
+  initialDay: string;
+  android?: AndroidHost;
+}) {
   const [data, setData] = useState<Data>(emptyData);
   const [loaded, setLoaded] = useState(false);
   const [screen, setScreen] = useState<Screen>("today");
@@ -179,10 +222,27 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
   const [weatherLoading, setWeatherLoading] = useState(true);
   const [overlay, setOverlay] = useState<Overlay>();
   const [trialBudget, setTrialBudget] = useState<number | null>();
+  useEffect(() => {
+    if (!loaded || !android) return;
+    return android.listen((text) => {
+      const active = document.querySelector("dialog[open]");
+      if (
+        active &&
+        !window.confirm(
+          "要关闭当前窗口，查看刚分享的商品吗？未保存的编辑会丢失。",
+        )
+      )
+        return;
+      location.hash = "wishlist";
+      setScreen("wishlist");
+      setOverlay({ kind: "wish", initialText: text });
+    });
+  }, [android, loaded]);
 
   const [toast, setToast] = useState("");
   const [query, setQuery] = useState("");
   const [lastQuery, setLastQuery] = useState("");
+  const [submission, setSubmission] = useState<{ text: string; at: number }>();
   const [busy, setBusy] = useState(false);
   const [intent, setIntent] = useState<Intent>(localIntent(""));
   const [answer, setAnswer] = useState<{ key: string; advice: Advice }>();
@@ -191,8 +251,11 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
   const [comparison, setComparison] = useState<Garment[]>();
   const [wardrobeSearch, setWardrobeSearch] = useState("");
   const [filter, setFilter] = useState<Category | "全部">("全部");
+  const [weekOpen, setWeekOpen] = useState(false);
   const [scheduleDate, setScheduleDate] = useState(initialDay);
   const [shop, setShop] = useState(initialShop);
+  const offerActions = useRef<OfferActions | null>(null);
+  const { recommend, planning, stopPlanning } = useShopPlan(shop, setShop);
   const [session, setSession] = useState("");
   const [channel, setChannel] = useState("");
   const chosenColor = useRef("");
@@ -203,9 +266,27 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
   }
   const [skipped, setSkipped] = useState<string[]>([]);
   const [shopDismissed, setShopDismissed] = useState(false);
+  const retryQuestion = useRef<{ id: string; question: string } | undefined>(
+    undefined,
+  );
   const requestRef = useRef<AbortController | null>(null);
   const outfitRef = useRef<HTMLElement>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const gridTop = useRef<number | undefined>(undefined);
+
+  // Keep the touched row in place when the controls above it wrap or expand.
+  function keepGridInView(action: () => void) {
+    gridTop.current = gridRef.current?.getBoundingClientRect().top;
+    action();
+  }
+  useLayoutEffect(() => {
+    const before = gridTop.current;
+    gridTop.current = undefined;
+    if (before === undefined || !gridRef.current || clarifying) return;
+    const shift = gridRef.current.getBoundingClientRect().top - before;
+    if (Math.abs(shift) >= 1)
+      window.scrollBy({ top: shift, behavior: "instant" });
+  });
 
   useEffect(() => {
     let active = true;
@@ -234,6 +315,8 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
             tomorrowPicks: value.tomorrowPicks ?? {},
             preferences: { ...defaultPreferences, ...value.preferences },
             travel: value.travel,
+            selection: value.selection,
+            journal: value.journal,
           });
         }
       })
@@ -306,11 +389,35 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
         : sampleWeather(locationKey, day),
     [forecast, locationKey, day],
   );
+  const [anchorText, setAnchorText] = useState("");
+  const [trail, setTrail] = useState<Step[]>([]);
+  const [choice, setChoice] = useState<string[]>([]);
+  const [note, setNote] = useState("");
+  const [clarifying, setClarifying] = useState("");
+  const [compare, setCompare] = useState(false);
+  const [pendingRule, setPendingRule] = useState("");
+  const journal = data.journal ?? noMemory;
   const targetDay = intent.dayOffset ? localDate(intent.dayOffset) : day;
   const away = data.travel?.date === day ? data.travel : undefined;
   function inputsFor(next: Intent, previous?: Garment[], pins = locked) {
     const date = next.dayOffset ? localDate(next.dayOffset) : day;
+    const plans = data.plans
+      .filter((p) => p.date === date)
+      .sort((a, b) => a.time.localeCompare(b.time));
+    const scene =
+      next.occasion ??
+      plans.find((p) => p.occasion === "正式会面")?.occasion ??
+      plans[0]?.occasion ??
+      "日常通勤";
+    const effective = withMemory(next, journal, data.wardrobe, scene);
     return {
+      recent: data.logs
+        .filter(
+          (l) =>
+            l.date < date &&
+            Date.parse(date) - Date.parse(l.date) <= 7 * 86400000,
+        )
+        .map((l) => l.itemIds ?? []),
       garments:
         away && date === day
           ? data.wardrobe.filter((item) => away.ids.includes(item.id))
@@ -318,19 +425,47 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
       weather,
       date,
       preferences: data.preferences,
-      intent: next,
+      intent: effective,
       plans: data.plans,
       locked: [...pins, ...(data.tomorrowPicks[date] ?? [])],
       current: previous,
       feedback: data.feedback,
     };
   }
+  function openWeek() {
+    setWeekOpen(true);
+    navigate("schedule");
+  }
+  const week =
+    screen === "schedule" && weekOpen
+      ? draftWeek(
+          Array.from({ length: 7 }, (_, dayOffset) =>
+            inputsFor(
+              { ...localIntent(""), dayOffset, onlyOwned: true },
+              undefined,
+              [],
+            ),
+          ),
+        )
+      : [];
   const inputs = inputsFor(intent, comparison);
   const advice =
     answer && answer.key === JSON.stringify(stylistContext(inputs, data.logs))
       ? answer.advice
       : undefined;
-  const outfit = buildOutfit({ ...inputs, revision, selections: advice?.ids });
+  const outfit = buildOutfit({
+    ...inputs,
+    revision,
+    selections: advice?.ids ?? choice,
+  });
+  const variants = variations(
+    buildOutfit({
+      ...inputs,
+      intent: { ...inputs.intent, change: null },
+      selections: outfit.items.map((g) => g.id),
+    }),
+    inputs.locked,
+  );
   const alternative = outfit.options
     .flat()
     .find((item) => item.id === advice?.alternative);
@@ -346,6 +481,26 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
   );
   const worn = data.logs.find((log) => log.date === day);
   const currentIds = outfit.items.map((item) => item.id);
+  const conflictIds = inputs.locked.filter((id) => !currentIds.includes(id));
+  const complete =
+    !!currentIds.length &&
+    !conflictIds.length &&
+    !outfit.missing.length &&
+    !outfit.items.some(isExample);
+  const samePlan = (ids?: string[]) =>
+    !!ids &&
+    ids.length === currentIds.length &&
+    currentIds.every((id) => ids.includes(id));
+  const selected =
+    outfit.date === day &&
+    data.selection?.date === day &&
+    samePlan(data.selection.ids);
+  const alreadyWorn = outfit.date === day && samePlan(worn?.itemIds);
+  const reply = advice
+    ? advice.reason + "\n" + advice.replacement
+    : note && samePlan(choice)
+      ? note
+      : outfit.reason;
   const savedLook = data.looks.find(
     (look) =>
       look.scene === outfit.occasion &&
@@ -388,163 +543,571 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
     );
   }
 
-  async function ask(text: string) {
-    const request = text.trim();
+  function focusShopping() {
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() => {
+        document.querySelector(".shopping-strip.offers")?.scrollIntoView({
+          behavior: window.matchMedia("(prefers-reduced-motion: reduce)")
+            .matches
+            ? "instant"
+            : "smooth",
+          block: "start",
+        });
+      }),
+    );
+  }
+
+  function openShopping() {
+    if (!shop.open || shopDismissed || shop.direct) {
+      startShopping();
+      setShopDismissed(false);
+      setShop({ ...shop, open: true, direct: undefined });
+    }
+    setOverlay(undefined);
+    focusShopping();
+  }
+  function closeOffers() {
+    stopPlanning();
+    if (shop.direct) {
+      setLastQuery("");
+      setSubmission(undefined);
+    }
+    setShop({ ...shop, open: false, direct: undefined, brief: undefined });
+  }
+  function shopQuestion(message: string, fromHome?: ShopRequest) {
+    const next = fromHome
+      ? { ...fromHome, direct: message }
+      : describeShop(message, shop);
+    if (!shop.open || shopDismissed) startShopping();
+    checkpoint();
+    requestRef.current?.abort();
+    setBusy(false);
+    setSubmission({ text: message, at: Date.now() });
+    setLastQuery(message);
+    setClarifying("");
+    setShopDismissed(next.blocked);
+    chosenColor.current = "";
+    if (next.blocked) {
+      setShop({ ...next, brief: undefined });
+      setToast("已收起商品推荐，保留现有穿搭");
+      focusOutfit();
+      return;
+    }
+    void recommend(message, next, outfit, gap);
+    focusShopping();
+  }
+  function checkpoint() {
+    const step: Step = {
+      intent,
+      pins: locked,
+      shop,
+      ids: currentIds,
+      question: lastQuery,
+      reply,
+      productReply:
+        shop.direct === lastQuery ? offerActions.current?.summary : undefined,
+      answer:
+        advice && answer
+          ? { ...answer, previousIds: comparison?.map((item) => item.id) }
+          : undefined,
+    };
+    setTrail((list) => [...list.slice(-19), step]);
+  }
+  function restore(step?: Step) {
+    requestRef.current?.abort();
+    setBusy(false);
+    setAnswer(step?.answer);
+    setRevision(0);
+    setChoice(step?.ids ?? []);
+    // The validated answer also depends on the outfit it was compared with.
+    setComparison(
+      step?.answer?.previousIds?.flatMap((id) =>
+        data.wardrobe.filter((item) => item.id === id),
+      ),
+    );
+    setIntent(
+      step ? { ...step.intent, change: null, lock: null } : localIntent(""),
+    );
+    stopPlanning();
+    if (step?.shop.open) setShopDismissed(false);
+    setShop(step?.shop ?? initialShop);
+    setLocked(step?.pins ?? []);
+    setSubmission(undefined);
+    setLastQuery(step?.question ?? "");
+    setNote(step?.reply ?? "");
+    setClarifying("");
+    setPendingRule("");
+    setCompare(false);
+    if (!step) setQuery("");
+    setTrail((list) => (step ? list.slice(0, -1) : []));
+    if (!step) {
+      setShopDismissed(false);
+      setSkipped([]);
+      chosenColor.current = "";
+    }
+  }
+  function editTurn(
+    update: Partial<Intent>,
+    pins = locked,
+    selection = currentIds,
+    question = "调整搭配",
+    reply = "",
+  ) {
+    checkpoint();
+    requestRef.current?.abort();
+    setBusy(false);
+    setAnswer(undefined);
+    setIntent({ ...intent, lock: null, change: null, ...update });
+    setRevision(0);
+    setComparison(undefined);
+    setLocked(pins);
+    setChoice(selection);
+    setNote(reply);
+    setSubmission(undefined);
+    setLastQuery(question);
+    setCompare(false);
+    setClarifying("");
+  }
+  function updateMemory(next: Journal) {
+    restore();
+    setData((d) => ({ ...d, journal: next }));
+  }
+  function takeVariant(items: Garment[], i: number) {
+    editTurn(
+      {},
+      locked,
+      items.map((g) => g.id),
+      "沿用第" + (i + 1) + "套",
+      "选好了。接下来可以只换一件，或继续调整风格。",
+    );
+  }
+  async function ask(text: string, animate = true) {
+    let request = text.trim();
+    if (
+      clarifying.includes("已锁定") &&
+      /^(好|是|可以|解锁|确认解锁|好的|同意)$/.test(request) &&
+      retryQuestion.current
+    ) {
+      const { id, question } = retryQuestion.current;
+      const target = data.wardrobe.find((g) => g.id === id);
+      if (target) request = "解锁" + target.category + "，" + question;
+    }
+    if (
+      clarifying.includes("换哪件的颜色") &&
+      /^(上衣|上装|下装|裤子|外套|鞋子|鞋履|配饰)$/.test(request)
+    )
+      request = "换" + request + "的颜色";
+    retryQuestion.current = undefined;
     if (!request || busy) return;
-    navigate("today");
-    setBusy(true);
-    setQuery("");
-    const followup =
-      /换|刚才|这套|这件|继续|替代|那件|还是|太厚|太热|太冷/.test(request);
-    const message =
-      followup && lastQuery
-        ? [lastQuery, request].join("。追问：").slice(-500)
-        : request;
+    if (screen !== "today") navigate("today");
+    if (/^(新对话|重新开始|清空对话)$/.test(request)) {
+      restore();
+      return;
+    }
+    if (/^(撤销|撤回|回到上一套|上一步)$/.test(request)) {
+      if (trail.length) restore(trail.at(-1));
+      else setToast("已经是第一套");
+      return;
+    }
+    if (/一周|七天穿搭|7天穿搭|未来七天/.test(request)) {
+      openWeek();
+      return;
+    }
+    const variant = request.match(/(?:选择|沿用|选|用)第?([一二三123])套/);
+    if (variant && compare) {
+      const i =
+        "一二三".indexOf(variant[1]) >= 0
+          ? "一二三".indexOf(variant[1])
+          : Number(variant[1]) - 1;
+      if (variants[i]) takeVariant(variants[i], i);
+      else setToast("这套暂不可选");
+      return;
+    }
+    function submitTurn() {
+      setSubmission({ text: request, at: animate ? Date.now() : 0 });
+    }
+    if (/^(今天就?穿这套|确认实际穿了|实际穿了)$/.test(request)) {
+      if (!complete || outfit.date !== day || shop.later) {
+        submitTurn();
+        setClarifying("请先选好今天可穿的本人衣物，再确认实穿。");
+        return;
+      }
+      if (selected && !request.includes("实际")) {
+        setToast("已选定，穿过后再确认");
+        return;
+      }
+      markWorn();
+      return;
+    }
+    if (/拍照|看我这身|这身怎么样|这样穿好看|分析照片|复刻/.test(request)) {
+      setOverlay({ kind: "mirror" });
+      return;
+    }
+    if (/值不值得买|值得买吗|要不要买|该不该买/.test(request)) {
+      const wish =
+        data.wishes.find((w) => !w.isSearch && request.includes(w.name)) ??
+        (data.wishes.length === 1 && !data.wishes[0].isSearch
+          ? data.wishes[0]
+          : undefined);
+      if (wish) setOverlay({ kind: "advice", item: wish });
+      else if (data.wishes.length) navigate("wishlist");
+      else setOverlay({ kind: "wish" });
+      return;
+    }
+    if (liveCommand.test(request)) {
+      if (shop.open && offerActions.current) {
+        offerActions.current.live();
+        focusShopping();
+      } else {
+        submitTurn();
+        setClarifying("想搜哪件单品？可以说“实时搜索黑色毛衣，200 元以内”。");
+      }
+      return;
+    }
+    if (shop.open && offerActions.current && batchCommand.test(request)) {
+      offerActions.current.more();
+      focusShopping();
+      return;
+    }
     const swapping = /换.*颜色|别的颜色/.test(request);
-    const shopping = parseShop(
+    const {
+      intent: next,
+      pins,
+      shopping,
+      product,
+      clarify,
+      conflict,
+      named,
+    } = nextTurn(
       request,
+      intent,
       swapping && !shop.color && chosenColor.current
         ? { ...shop, color: chosenColor.current }
         : shop,
+      outfit.items,
+      locked,
+      data.wardrobe,
     );
+    // A product lookup must not rotate, exclude, or replace anything in the outfit.
+    if (product) {
+      if (
+        !data.preferences.shopping ||
+        (away && targetDay === day) ||
+        next.onlyOwned
+      ) {
+        submitTurn();
+        setClarifying(
+          !data.preferences.shopping
+            ? "购物推荐已关闭。在穿搭偏好里打开后，就能查看商品图和链接。"
+            : intent.onlyOwned
+              ? "当前仅使用你的衣橱。说“允许购物”后，我可以帮你找商品。"
+              : "当前按随身清单搭配。退出旅行模式后可以查看商品。",
+        );
+        return;
+      }
+      if (intent.onlyOwned) setIntent({ ...intent, onlyOwned: false });
+      shopQuestion(request, shopping);
+      return;
+    }
+    if (clarify) {
+      if (conflict)
+        retryQuestion.current = { id: conflict.id, question: request };
+      submitTurn();
+      setClarifying(clarify);
+      return;
+    }
+    const multi = /多穿|怎么搭|搭几套|多套|什么风格|适合我|对比/.test(request);
     if (
-      (!shop.open || /新对话|重新开始/.test(request)) &&
-      (shopping.open || shopping.later)
-    )
-      startShopping();
+      multi &&
+      !named &&
+      !/风格|对比/.test(request) &&
+      !next.lock &&
+      pins.length === locked.length &&
+      !/这件|这套/.test(request)
+    ) {
+      setOverlay({ kind: "anchor" });
+      setAnchorText(
+        request
+          .split(/怎么搭|一衣多穿|搭几套/)[0]
+          .replace(/^这件|^我的/, "")
+          .slice(0, 24),
+      );
+      return;
+    }
+    submitTurn();
+    if (!shop.open && shopping.later) startShopping();
     if (swapping) chosenColor.current = "";
-    if (/新对话|重新开始|恢复隐藏/.test(request)) setSkipped([]);
-    setShop(data.preferences.shopping ? shopping : initialShop);
-    if (shopping.open && !shopping.blocked) setShopDismissed(false);
+    if (/恢复隐藏/.test(request)) setSkipped([]);
     if (shopping.blocked) {
       if (shop.open) track("dismiss");
       setShopDismissed(true);
       setSkipped([]);
     }
-    setLastQuery(message);
-    const next = interpret(request, intent);
-    next.shopping = !shopping.blocked && shopping.open;
+    next.shopping = false;
     if (
-      !next.lock &&
-      (!localIntent(request).occasion || next.occasion === intent.occasion) &&
-      data.preferences.shopping &&
-      shopping.open &&
-      shop.open &&
-      /只看|预算|以内|以下|换个颜色|男款|女款|只要|换个平台|跳回首页|打不开|淘宝|天猫|京东|ZARA|唯品会|拼多多|H&M/i.test(
-        request,
-      ) &&
-      !/今天|下周|明天|后天/.test(request)
-    ) {
-      setBusy(false);
-      focusOutfit();
-      return;
-    }
-    setAnswer(undefined);
-    if (shopping.blocked || (shopping.open && data.preferences.shopping)) {
-      const lock = outfit.items.find((item) => item.category === next.lock);
-      if (lock) setLocked([...new Set([...locked, lock.id])]);
-      setComparison(outfit.items);
-      setIntent(next);
-      setRevision(0);
-      setBusy(false);
-      if (shopping.blocked) setToast("这次只用衣橱里已有的衣物。");
-      focusOutfit();
-      return;
-    }
-    const pin = outfit.items.find((item) => item.category === next.lock);
-    const pins = pin ? [...new Set([...locked, pin.id])] : locked;
-    const context = stylistContext(
-      inputsFor(next, outfit.items, pins),
-      data.logs,
+      request.includes("换") &&
+      next.change &&
+      next.blockedIds?.length &&
+      request.includes("解锁") &&
+      named &&
+      !/磨脚|没有/.test(request)
+    )
+      next.blockedIds = next.blockedIds.filter((id) => id !== named.id);
+    const nextInputs = inputsFor(next, outfit.items, pins);
+    const rotate = /换一套|重新搭|再来一套|太普通|设计感|不像我/.test(request);
+    const rev = rotate ? revision + 1 : 0;
+    const preserve =
+      !rotate &&
+      !next.change &&
+      next.tone === intent.tone &&
+      next.dayOffset === intent.dayOffset &&
+      next.occasion === intent.occasion;
+    const forced =
+      named && /换成|换上|想穿|就穿|穿我/.test(request) ? named : undefined;
+    const preferred = forced
+      ? [
+          forced.id,
+          ...outfit.items
+            .filter((g) => g.category !== forced.category)
+            .map((g) => g.id),
+        ]
+      : preserve
+        ? currentIds
+        : [];
+    const local = buildOutfit({
+      ...nextInputs,
+      revision: rev,
+      selections: preferred,
+    });
+    const invalid = nextInputs.locked.find(
+      (id) => !local.items.some((g) => g.id === id),
     );
+    if (invalid) {
+      const name =
+        data.wardrobe.find((g) => g.id === invalid)?.name ?? "原来的单品";
+      setClarifying(
+        name + "和当前限制冲突，请先解除锁定、调整预选或修改偏好。",
+      );
+      return;
+    }
+    if (forced && !local.items.some((g) => g.id === forced.id)) {
+      setClarifying(forced.name + "不符合当前条件，请先检查锁定和可穿状态。");
+      return;
+    }
+    checkpoint();
+    setClarifying("");
+    stopPlanning();
+    setShop(data.preferences.shopping ? shopping : initialShop);
+    setLastQuery(request);
+    setComparison(outfit.items);
+    setIntent(next);
+    setLocked(pins);
+    setRevision(rev);
+    setAnswer(undefined);
+    setCompare(multi);
+    setChoice(local.items.map((g) => g.id));
+    const rule = request.match(
+      /(?:记住|以后|一直|从来).{0,10}?(?:不想穿|不穿|别推荐|不要推荐|避开|不喜欢|喜欢|偏爱)([^，。！？,]{1,24})/,
+    );
+    setPendingRule(rule ? request : "");
+    setNote(
+      multi
+        ? /风格|适合我/.test(request)
+          ? "先比较哪套更像你。注意换掉的那件，喜欢它的颜色还是轮廓？可以告诉我「记住我喜欢浅蓝色」。"
+          : "比较下方组合，选择你更喜欢的那套。"
+        : rotate &&
+            currentIds.length === local.items.length &&
+            local.items.every((g) => currentIds.includes(g.id))
+          ? "现有条件下没有另一套了。可以解锁一件，或试试改变穿法。"
+          : /为什么|依据|理由|怎么穿更好/.test(request)
+            ? local.reason + explain(local, outfit.items, next)
+            : explain(local, outfit.items, next),
+    );
+    if (
+      shopping.blocked ||
+      multi ||
+      forced ||
+      !local.items.length ||
+      rotate ||
+      (preserve &&
+        !!lastQuery &&
+        /锁定|解锁|保留|不穿|不想穿|没有|预算/.test(request)) ||
+      next.change ||
+      rule ||
+      next.blockedIds?.length
+    )
+      return;
+    setBusy(true);
     const controller = new AbortController();
     requestRef.current = controller;
-    let result: Advice | undefined;
+    const context = stylistContext(nextInputs, data.logs);
+    if (preserve && lastQuery) {
+      // Explanatory follow-ups must not silently exchange anything.
+      context.slots = context.slots.map((group) =>
+        group.filter((g) => local.items.some((item) => item.id === g.id)),
+      );
+      if (context.slots.some((group) => !group.length)) {
+        setBusy(false);
+        return;
+      }
+    }
+    const key = JSON.stringify(stylistContext(nextInputs, data.logs));
     try {
       const response = await fetch("/api/workbench/assistant", {
         method: "POST",
         signal: AbortSignal.any([
           controller.signal,
-          AbortSignal.timeout(35000),
+          AbortSignal.timeout(20000),
         ]),
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ message, context }),
+        body: JSON.stringify({ message: request, context }),
       });
-      if (response.ok) {
-        const body = await response.json();
-        if (body.source === "shuai")
-          result = validateAdvice(body.advice, context);
+      if (!response.ok) return;
+      const body = await response.json();
+      const advice =
+        body.source === "shuai"
+          ? validateAdvice(body.advice, context)
+          : undefined;
+      if (advice && !controller.signal.aborted) {
+        const checked = buildOutfit({ ...nextInputs, selections: advice.ids });
+        if (
+          checked.items.length === advice.ids.length &&
+          checked.items.every((g) => advice.ids.includes(g.id))
+        ) {
+          setAnswer({ key, advice });
+          setNote("");
+        }
       }
     } catch {
-      // The same candidates remain available for offline recommendations.
+      /* Keep the verified local result. */
+    } finally {
+      if (!controller.signal.aborted) setBusy(false);
     }
-    if (controller.signal.aborted) return;
-    if (result) setAnswer({ key: JSON.stringify(context), advice: result });
-    else if (!shopping.open && !shopping.blocked)
-      setToast("AI 暂时不可用，已使用本地搭配建议");
-    setComparison(outfit.items);
-    setRevision(0);
-    setIntent(next);
-    setLocked(pins);
-
-    setBusy(false);
-    if (
-      next.change &&
-      outfit.items.some(
-        (item) => item.category === next.change && locked.includes(item.id),
-      )
-    )
-      setToast("这件单品已锁定，解锁后可替换。");
-    focusOutfit();
   }
-
   function toggleLock(id: string) {
-    setLocked((previous) =>
-      previous.includes(id)
-        ? previous.filter((item) => item !== id)
-        : [...previous, id],
+    const unlocking = locked.includes(id);
+    editTurn(
+      {},
+      unlocking ? locked.filter((i) => i !== id) : [...locked, id],
+      currentIds,
+      (unlocking ? "解锁" : "锁定") +
+        (data.wardrobe.find((g) => g.id === id)?.name ?? "单品"),
     );
   }
-
   function markWorn() {
-    if (outfit.date !== day || shop.later) {
-      setToast("当天到来后可记录实穿。");
+    if (outfit.date !== day || shop.later || !complete || alreadyWorn) return;
+    if (!selected) {
+      setData((previous) => ({
+        ...previous,
+        selection: { date: day, ids: currentIds, scene: outfit.occasion },
+      }));
+      setToast("已选定，实际穿过后再确认");
       return;
     }
     for (const item of outfit.items)
-      if (item.purchase?.origin)
+      if (item.purchase?.origin && !worn?.itemIds?.includes(item.id))
         track("wear", productId(item.sourceUrl), 0, "", item.purchase.origin);
-    const names = outfit.items.map((item) => item.name);
     setData((previous) => ({
       ...previous,
+      selection: undefined,
       logs: [
         ...previous.logs.filter((log) => log.date !== day),
         {
           date: day,
-          names,
-          itemIds: [
-            ...new Set([
-              ...(worn?.itemIds ??
-                previous.wardrobe
-                  .filter(
-                    (item) =>
-                      worn?.names.includes(item.name) &&
-                      previous.wardrobe.filter(
-                        (candidate) => candidate.name === item.name,
-                      ).length === 1,
-                  )
-                  .map((item) => item.id)),
-              ...currentIds,
-            ]),
-          ],
-          feedback: worn?.feedback,
+          names: outfit.items.map((g) => g.name),
+          itemIds: currentIds,
         },
       ],
     }));
-    setToast("已保存到实穿记录");
+    setToast(worn ? "已更正今天的实穿记录" : "已保存到实穿记录");
   }
 
+  function startWith(pieces: Garment[], add = false) {
+    const ids = pieces.map((g) => g.id);
+    if (new Set(pieces.map((g) => g.category)).size !== pieces.length) {
+      setToast("同类单品请只选一件");
+      return;
+    }
+    const wardrobe = add ? [...data.wardrobe, ...pieces] : data.wardrobe;
+    if (
+      locked.some((id) =>
+        pieces.some(
+          (g) =>
+            g.id !== id &&
+            g.category === wardrobe.find((x) => x.id === id)?.category,
+        ),
+      )
+    ) {
+      close();
+      navigate("today");
+      setClarifying("同类单品已经锁定。请先点条件上的 × 解锁，再挑主件。");
+      focusOutfit();
+      return;
+    }
+    const pins = [
+      ...locked.filter(
+        (id) =>
+          !pieces.some(
+            (g) => g.category === wardrobe.find((x) => x.id === id)?.category,
+          ),
+      ),
+      ...ids,
+    ];
+    const next = { ...intent, lock: null, change: null };
+    const state = inputsFor(next, undefined, pins);
+    const look = buildOutfit({
+      ...state,
+      garments: add ? [...state.garments, ...pieces] : state.garments,
+    });
+    if (
+      state.locked.some((id) => !look.items.some((g) => g.id === id)) ||
+      (add && away && targetDay === day)
+    ) {
+      close();
+      navigate("today");
+      setClarifying("选中的主件与当前限制、随身清单或预选冲突，请先调整条件。");
+      focusOutfit();
+      return;
+    }
+    if (add) setData((d) => ({ ...d, wardrobe }));
+    editTurn(
+      {},
+      pins,
+      look.items.map((g) => g.id),
+      "围绕" + pieces.map((g) => g.name).join("、") + "搭配",
+      "已保留主件。选一套继续调整，或直接告诉我想换哪件。",
+    );
+    setCompare(true);
+    close();
+    navigate("today");
+    focusOutfit();
+  }
+  function adjust(patch: Partial<Intent>) {
+    editTurn(
+      patch,
+      locked,
+      patch.dayOffset === 0 || "tone" in patch || "occasion" in patch
+        ? []
+        : currentIds,
+    );
+    if ("onlyOwned" in patch) setShop(initialShop);
+    if ("budget" in patch) setShop((old) => ({ ...old, budget: undefined }));
+  }
+  function recallSelected() {
+    if (!data.selection) return;
+    restore();
+    setChoice(data.selection.ids);
+    setIntent({ ...localIntent(""), occasion: data.selection.scene });
+    setLastQuery("回看今日选定");
+    setNote("确认是今天实际穿的这套，再记录实穿。");
+    focusOutfit();
+  }
   function selectOccasion(occasion: string) {
+    checkpoint();
+    setChoice([]);
+    setNote("");
+    setClarifying("");
+    setCompare(false);
     requestRef.current?.abort();
     setBusy(false);
     setAnswer(undefined);
@@ -610,6 +1173,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
   }
 
   function reuseLook(look: LookCard) {
+    restore();
     requestRef.current?.abort();
     setBusy(false);
     setIntent({ ...localIntent(""), occasion: look.scene });
@@ -714,13 +1278,13 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
     data.preferences.shopping &&
     !shop.blocked &&
     !busy &&
-    !(away && targetDay === day) &&
-    outfit.items.length > 0;
+    !(away && targetDay === day);
   const canRequest =
     canShop &&
     !shopDismissed &&
     (shop.open ||
       (shop.later &&
+        outfit.items.length > 0 &&
         data.preferences.autoGap &&
         !!gap &&
         outfit.missing.length === 1 &&
@@ -740,7 +1304,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
     ) &&
     outfit.items.every((g) => !isExample(g))
   );
-  const { control, origin, track } = useStudy(
+  const { control, origin, track, refreshSources } = useStudy(
     !!data.preferences.shopStudy,
     studyEligible && screen === "today",
     (!!canRequest && screen === "today") ||
@@ -759,455 +1323,543 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
   const todayPrimary = outfit.items.find((i) => canFit(i.category));
   const isShoppingVisible =
     canRequest && (shop.open || control?.approved.length);
+  const shopReply =
+    isShoppingVisible &&
+    (shop.direct === lastQuery ||
+      (shop.brief?.message === lastQuery &&
+        shop.brief.base === outfitKey(outfit)));
+  const currentQuestion =
+    clarifying && submission ? submission.text : lastQuery;
+  const submitted = submission?.text === currentQuestion ? submission.at : 0;
   const original =
     overlay?.kind === "compare"
       ? (overlay.item.companions ?? outfit.items.map((g) => g.name))
       : [];
   const dateText = humanDate(day);
+  const activeTurn =
+    !!lastQuery || !!trail.length || !!clarifying || locked.length > 0;
   const close = () => {
     setOverlay(undefined);
     setTrialBudget(undefined);
   };
+
+  const offersPanel = !!isShoppingVisible && (
+    <OfferPanel
+      request={shop}
+      actions={offerActions}
+      onDescribe={shopQuestion}
+      submitted={shopReply ? submitted : 0}
+      planning={planning}
+      stopPlanning={stopPlanning}
+      refreshSources={refreshSources}
+      control={control}
+      track={track}
+      origin={origin}
+      selectColor={(c) => {
+        chosenColor.current = c.replace(/色$/, "");
+      }}
+      reuse={(g) => {
+        setLocked((ids) => [
+          ...ids.filter(
+            (id) =>
+              data.wardrobe.find((i) => i.id === id)?.category !== g.category,
+          ),
+          g.id,
+        ]);
+        setShopDismissed(true);
+        closeOffers();
+        setAnswer(undefined);
+        focusOutfit();
+        setToast("已换成衣橱里的" + g.name);
+      }}
+      compare={(item) => setOverlay({ kind: "compare", item })}
+      share={(group, category) =>
+        setOverlay({ kind: "share", group, category })
+      }
+      skipped={skipped}
+      setSkipped={setSkipped}
+      change={setShop}
+      outfit={outfit}
+      gap={gap}
+      owned={data.wardrobe.filter(
+        (g) =>
+          g.available &&
+          !data.feedback.some((f) => f.id === g.id && f.kind === "dislike"),
+      )}
+      wishes={data.wishes}
+      notes={data.preferences.styleNotes ?? ""}
+      pins={inputs.locked}
+      save={(w, fit) =>
+        saveWish(w, fit, fit && w.trialIds?.length ? w.trialIds : undefined)
+      }
+      advise={(item) => setOverlay({ kind: "advice", item })}
+      notice={setToast}
+      saveOriginal={() => {
+        if (!savedLook) saveLook();
+        setShopDismissed(true);
+        closeOffers();
+      }}
+      dismiss={() => {
+        setShopDismissed(true);
+        closeOffers();
+      }}
+    />
+  );
 
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content">
         跳到主要内容
       </a>
-      <aside className="sidebar">
-        <a
-          className="brand-link"
-          href="#today"
-          onClick={() => navigate("today")}
-          aria-label="衣境首页"
-        >
-          <Logo />
-        </a>
-        <nav className="side-nav" aria-label="应用导航">
-          {screens.map(({ id, label, icon: Icon }) => (
-            <a
-              key={id}
-              href={`#${id}`}
-              aria-label={label}
-              onClick={(event) => {
-                event.preventDefault();
-                navigate(id);
-              }}
-              aria-current={
-                screen === id || (screen === "insights" && id === "wardrobe")
-                  ? "page"
-                  : undefined
-              }
-              className={
-                screen === id || (screen === "insights" && id === "wardrobe")
-                  ? "nav-item nav-active"
-                  : "nav-item"
-              }
-            >
-              <Icon size={19} strokeWidth={1.65} />
-              <span>{label}</span>
-              {id === "wishlist" && data.wishes.length > 0 && (
-                <small>{data.wishes.length}</small>
-              )}
-            </a>
-          ))}
-        </nav>
-        <div className="sidebar-bottom">
-          <button
-            className="nav-item"
-            onClick={() => setOverlay({ kind: "help" })}
-          >
-            <CircleHelp size={19} strokeWidth={1.65} />
-            使用说明
-          </button>
-          <button
-            className="local-profile"
-            onClick={() => navigate("settings")}
-            aria-label="打开本机穿搭偏好"
-          >
-            <span className="profile-avatar">
-              <UserRound size={18} />
-            </span>
-            <span>
-              <strong>我的空间</strong>
-              <small>本机衣橱</small>
-            </span>
-            <ChevronRight size={16} className="profile-chevron" />
-          </button>
-        </div>
-      </aside>
-
       <main id="main-content" className="workspace">
-        <header className="topbar">
-          <a
-            className="mobile-brand"
-            href="#today"
-            onClick={() => navigate("today")}
-          >
-            <Logo />
-          </a>
-          <div className="page-identity">
-            <span>
-              {screen === "today"
-                ? "穿搭工作台"
-                : screen === "insights"
-                  ? "衣橱洞察"
-                  : screens.find((item) => item.id === screen)?.label}
-            </span>
-            <span className="top-date">
-              <CalendarDays size={14} />
-              {dateText}
-            </span>
+        <header className="app-header">
+          <div className="masthead">
+            <a
+              href="#today"
+              onClick={(e) => {
+                e.preventDefault();
+                navigate("today");
+              }}
+              aria-label="衣境首页"
+            >
+              <Logo />
+            </a>
+            <nav className="main-links" aria-label="应用导航">
+              {screens.map(({ id, label }) => (
+                <a
+                  key={id}
+                  href={"#" + id}
+                  aria-label={label}
+                  aria-description={
+                    id === "wishlist" && data.wishes.length
+                      ? data.wishes.length + " 件待购"
+                      : undefined
+                  }
+                  onClick={(e) => {
+                    e.preventDefault();
+                    navigate(id);
+                  }}
+                  aria-current={
+                    screen === id ||
+                    (screen === "insights" && id === "wardrobe")
+                      ? "page"
+                      : undefined
+                  }
+                >
+                  {label}
+                  {id === "wishlist" && data.wishes.length > 0 && (
+                    <small>{data.wishes.length}</small>
+                  )}
+                </a>
+              ))}
+            </nav>
+            <div className="header-tools">
+              <button
+                className="sky-toggle"
+                aria-label={"查看天气 · " + weatherLocation.label}
+                onClick={() => setOverlay({ kind: "weather" })}
+              >
+                <WeatherIcon code={weather.current.code} size={21} />
+                <span className="city-label">{weatherLocation.label}</span>
+                {weatherLoading ? (
+                  "更新中"
+                ) : (
+                  <>
+                    {Math.round(weather.current.temperature)}°
+                    {weather.source === "sample" && <small>示例</small>}
+                  </>
+                )}
+                <ChevronDown size={13} />
+              </button>
+              <button
+                className="icon-button"
+                aria-label="使用说明"
+                onClick={() => setOverlay({ kind: "help" })}
+              >
+                <CircleHelp size={18} />
+              </button>
+            </div>
           </div>
-          <button
-            className="button top-location"
-            onClick={() => setOverlay({ kind: "city" })}
-          >
-            <MapPin size={16} />
-            <span className="location-name" title={weatherLocation.label}>
-              {weatherLocation.label}
-            </span>
-            <ChevronDown size={13} />
-          </button>
         </header>
 
         {screen === "today" && (
-          <div className="main-content" key="today">
-            <div className="lead-grid">
-              <section className="hero" aria-labelledby="hero-title">
-                <img
-                  className="hero-image"
-                  src="/fashion/editorial.webp"
-                  alt="身穿羊毛大衣与浅色针织衫的街头示例搭配"
-                  fetchPriority="high"
-                />
-                <div className="hero-fill" />
-                <div className="hero-content" data-enter>
-                  <h1 id="hero-title">
-                    今天，
-                    <br />
-                    怎么穿<span>？</span>
-                  </h1>
-                  <p>
-                    我们会结合衣物标签、天气、日程场合和偏好为您提供穿搭建议。
-                  </p>
-                  <form
-                    className="ask-box"
-                    onSubmit={(event: FormEvent<HTMLFormElement>) => {
-                      event.preventDefault();
-                      void ask(query);
+          <div className="main-content today-page" key="today">
+            <section className="hero" aria-labelledby="hero-title">
+              <img
+                className="hero-image"
+                src="/fashion/editorial.webp"
+                alt="深色大衣与浅色针织衫穿搭示例"
+                fetchPriority="high"
+              />
+              <div className="hero-content" data-enter>
+                <div className="hero-date">
+                  {dateText.replace("星期", "   /   星期")}
+                </div>
+                <h1 id="hero-title">
+                  今天，怎么穿<span>？</span>
+                </h1>
+                <form
+                  className="ask-box"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    if (!query.trim() || busy || !loaded) return;
+                    if (window.matchMedia("(pointer: coarse)").matches) {
+                      e.currentTarget.querySelector("input")?.blur();
+                    }
+                    setQuery("");
+                    void ask(query);
+                  }}
+                >
+                  <Sparkles size={20} strokeWidth={1.7} />
+                  <input
+                    aria-label="输入穿搭需求"
+                    placeholder={
+                      activeTurn
+                        ? shop.direct
+                          ? "继续筛选，比如「只看 200 元以内」"
+                          : "继续说，比如「保留鞋，只换上衣」"
+                        : "说说你要去哪，想怎么穿…"
+                    }
+                    value={query}
+                    onChange={(e) => setQuery(e.target.value)}
+                    maxLength={500}
+                    enterKeyHint="send"
+                  />
+                  <button
+                    type="submit"
+                    aria-label="发送穿搭问题"
+                    disabled={busy || !query.trim() || !loaded}
+                  >
+                    <ArrowUp size={20} />
+                  </button>
+                </form>
+                <div className="quick-prompts">
+                  <button onClick={() => setOverlay({ kind: "mirror" })}>
+                    <Camera />
+                    看我这身
+                  </button>
+                  <button
+                    onClick={() => {
+                      setAnchorText("");
+                      setOverlay({ kind: "anchor" });
                     }}
                   >
-                    <Sparkles size={18} className="ask-sparkle" />
-                    <input
-                      ref={inputRef}
-                      aria-label="输入穿搭需求"
-                      placeholder="试试：今天通勤怎么穿？"
-                      value={query}
-                      onChange={(event) => setQuery(event.target.value)}
-                      maxLength={500}
-                    />
-                    <button
-                      type="submit"
-                      disabled={busy || !query.trim() || weatherLoading}
-                      aria-label="发送穿搭问题"
-                    >
-                      {busy ? (
-                        <LoaderCircle size={18} className="spin" />
-                      ) : (
-                        <ArrowUp size={19} />
-                      )}
-                    </button>
-                  </form>
-                  <div className="quick-prompts" aria-label="快捷提问">
-                    {quickPrompts
-                      .filter(
-                        (prompt) =>
-                          !prompt.includes("买") ||
-                          (data.preferences.shopping &&
-                            !shopDismissed &&
-                            !shop.blocked),
-                      )
-                      .map((prompt) => (
-                        <button
-                          key={prompt}
-                          disabled={busy || weatherLoading}
-                          onClick={() => void ask(prompt)}
-                        >
-                          {prompt}
-                          <ArrowUpRight size={12} />
-                        </button>
-                      ))}
-                    <button
-                      onClick={() => setOverlay({ kind: "prepare" })}
-                      disabled={busy}
-                    >
-                      从一件常穿单品开始
-                    </button>
-                  </div>
+                    <Shirt />
+                    一衣多穿
+                  </button>
+                  <button onClick={() => setOverlay({ kind: "prompts" })}>
+                    <Lightbulb />
+                    灵感提问
+                  </button>
                 </div>
-              </section>
-              <WeatherPanel
-                weather={weather}
-                locationName={weatherLocation.label}
-                day={day}
-                loading={weatherLoading}
-                onCity={() => setOverlay({ kind: "city" })}
-              />
-            </div>
-
+              </div>
+            </section>
+            {shop.direct && offersPanel}
             <section
               ref={outfitRef}
               className="outfit-section"
               aria-labelledby="outfit-title"
-              aria-busy={busy}
             >
-              <div className="section-heading">
-                <div>
-                  <h2 id="outfit-title">
-                    {shop.later && outfit.date === day
-                      ? "提前试搭 · 参考今日天气"
-                      : outfit.date === day
-                        ? "今日搭配"
-                        : `${humanDate(outfit.date).split("星期")[0]}搭配`}
-                  </h2>
-                  <p>
-                    {lastQuery
-                      ? `${advice ? "AI 助手" : "本地穿搭建议"} · ${lastQuery}`
-                      : "从你的衣橱挑选 · 示例单品可编辑"}
-                  </p>
+              <div className="look-heading">
+                <h2 id="outfit-title">
+                  {shop.later && outfit.date === day
+                    ? "提前试搭"
+                    : outfit.date === day
+                      ? "今日搭配"
+                      : humanDate(outfit.date).split("星期")[0] + "搭配"}
+                </h2>
+                <label className="scene-select">
+                  {outfit.occasion}
+                  <ChevronDown size={14} />
+                  <select
+                    aria-label="穿搭场景"
+                    value={intent.occasion ?? ""}
+                    onChange={(e) => selectOccasion(e.target.value)}
+                  >
+                    <option value="">按日程自动</option>
+                    {occasions.map((value) => (
+                      <option key={value}>{value}</option>
+                    ))}
+                  </select>
+                </label>
+                <div className="look-tools">
+                  {!!currentIds.length && (
+                    <button
+                      className="tool-link"
+                      disabled={busy}
+                      aria-label="对比方案"
+                      aria-expanded={compare}
+                      onClick={() => setCompare(!compare)}
+                    >
+                      <Layers size={16} />
+                      <span>{compare ? "收起" : "对比"}</span>
+                    </button>
+                  )}
+                  <button
+                    className="tool-link reshuffle"
+                    onClick={() => void ask("换一套")}
+                    disabled={busy || !data.wardrobe.length}
+                  >
+                    <RefreshCw size={16} />
+                    换一套
+                  </button>
                 </div>
-                <button
-                  className="button secondary"
-                  onClick={() => {
-                    if (lastQuery) {
-                      void ask("换一套，保留刚才的场景和偏好");
-                      return;
-                    }
-                    setIntent((current) => ({
-                      ...current,
-                      change: null,
-                      lock: null,
-                    }));
-                    setRevision((current) => current + 1);
-                  }}
-                  disabled={busy || data.wardrobe.length === 0}
-                >
-                  <RefreshCw size={15} /> 换一套
-                </button>
               </div>
-              {busy ? (
-                <div className="loading-row" role="status">
-                  <LoaderCircle className="spin" size={19} />{" "}
-                  正在根据天气与衣橱查找搭配…
+              <div className="outfit-reason">
+                <ConversationBar
+                  trail={trail}
+                  question={shopReply && !clarifying ? "" : currentQuestion}
+                  submitted={submitted}
+                  thinking={busy}
+                  stop={() => {
+                    requestRef.current?.abort();
+                    setBusy(false);
+                  }}
+                  reply={reply}
+                  clarify={
+                    conflictIds.length
+                      ? "锁定或预选的单品暂不可用。请恢复可穿状态或解除对应限制。"
+                      : clarifying
+                  }
+                  pending={pendingRule}
+                  ask={ask}
+                  undo={() => keepGridInView(() => restore(trail.at(-1)))}
+                  reset={() => restore()}
+                  remember={() => setOverlay({ kind: "memory" })}
+                  items={outfit.items}
+                  pins={locked}
+                  wardrobe={data.wardrobe}
+                  intent={intent}
+                  edit={adjust}
+                  unlock={toggleLock}
+                  active={activeTurn}
+                  source={
+                    advice && !clarifying && !conflictIds.length
+                      ? "AI 助手"
+                      : "本地建议"
+                  }
+                  context={[
+                    outfit.items.some(isExample) ? "含示例衣物" : null,
+                    weather.source !== "sample" && outfit.forecastAvailable
+                      ? "体感 " + Math.round(outfit.temperature) + "°"
+                      : outfit.date !== day
+                        ? "预报待更新"
+                        : null,
+                    outfit.rain ? "有降水" : null,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
+                />
+                {clarifying.includes("已锁定") && retryQuestion.current && (
+                  <button
+                    className="text-button"
+                    onClick={() => void ask("确认解锁")}
+                  >
+                    解锁这件并继续调整
+                  </button>
+                )}
+                {compare && (
+                  <CompareLooks variants={variants} select={takeVariant} />
+                )}
+                {outfit.date !== day &&
+                  (complete || !!data.tomorrowPicks[outfit.date]?.length) && (
+                    <button
+                      className="text-button"
+                      onClick={() => {
+                        const remove =
+                          (!!data.tomorrowPicks[outfit.date]?.length &&
+                            !complete) ||
+                          samePlan(data.tomorrowPicks[outfit.date]);
+                        setData((d) => ({
+                          ...d,
+                          tomorrowPicks: {
+                            ...d.tomorrowPicks,
+                            [outfit.date]: remove ? [] : currentIds,
+                          },
+                        }));
+                        setToast(
+                          remove ? "已解除当日预选" : "已保存这天的穿搭计划",
+                        );
+                      }}
+                    >
+                      {!complete || samePlan(data.tomorrowPicks[outfit.date])
+                        ? "解除当日预选"
+                        : "把这套存入当天计划"}
+                    </button>
+                  )}
+                {data.selection?.date === day && !selected && (
+                  <button className="text-button" onClick={recallSelected}>
+                    回看今日选定 ·{" "}
+                    {data.selection.ids
+                      .map(
+                        (id) =>
+                          data.wardrobe.find((g) => g.id === id)?.name ??
+                          "已删除",
+                      )
+                      .join("、")}
+                  </button>
+                )}
+                {advice && !clarifying && alternative && (
+                  <button
+                    className="text-button"
+                    onClick={() =>
+                      editTurn(
+                        {},
+                        locked,
+                        [
+                          ...currentIds.filter(
+                            (id) =>
+                              !outfit.items.some(
+                                (g) =>
+                                  g.id === id &&
+                                  g.category === alternative.category,
+                              ),
+                          ),
+                          alternative.id,
+                        ],
+                        "换成" + alternative.name,
+                      )
+                    }
+                  >
+                    换成{alternative.name} <ArrowRight size={14} />
+                  </button>
+                )}
+                {!advice &&
+                  weather.source !== "sample" &&
+                  outfit.forecastAvailable && <p>{outfit.thermal}</p>}
+              </div>
+              {outfit.items.length > 0 ? (
+                <div
+                  ref={gridRef}
+                  className="outfit-grid"
+                  data-count={currentIds.length}
+                >
+                  {outfit.items.map((item) => (
+                    <OutfitItem
+                      key={item.id}
+                      item={item}
+                      locked={locked.includes(item.id)}
+                      onSwap={() =>
+                        keepGridInView(
+                          () => void ask("只换" + item.category, false),
+                        )
+                      }
+                      busy={busy}
+                      onLock={() => keepGridInView(() => toggleLock(item.id))}
+                      onOpen={() => setOverlay({ kind: "garment", item })}
+                    />
+                  ))}
                 </div>
               ) : (
-                <>
-                  <div className="look-line">
-                    <span className="look-style">
-                      <span />
-                      {outfit.occasion}
-                    </span>
-                    <label className="scene-control">
-                      <span>穿搭场景</span>
-                      <select
-                        aria-label="穿搭场景"
-                        value={intent.occasion ?? ""}
-                        onChange={(event) => selectOccasion(event.target.value)}
-                      >
-                        <option value="">按日程自动</option>
-                        {occasions.map((occasion) => (
-                          <option key={occasion}>{occasion}</option>
-                        ))}
-                      </select>
-                    </label>
-                    {weather.source !== "sample" &&
-                      outfit.forecastAvailable && (
-                        <span>
-                          行程最低体感 {Math.round(outfit.temperature)}° 左右
-                        </span>
-                      )}
-                    {outfit.rain && <span>有降水时段</span>}
-                    {(weather.source === "sample" ||
-                      !outfit.forecastAvailable) && (
-                      <span>此日期的预报暂不可用</span>
-                    )}
-                  </div>
-                  <div className="outfit-reason">
-                    <p>{advice?.reason ?? outfit.reason}</p>
-                    {advice && (
-                      <p>
-                        <strong>替换建议 · </strong>
-                        {advice.replacement}
-                        {alternative && (
-                          <button
-                            className="text-button"
-                            onClick={() => {
-                              setLocked((ids) => [
-                                ...new Set([
-                                  ...ids,
-                                  ...outfit.items
-                                    .filter(
-                                      (item) =>
-                                        item.category !== alternative.category,
-                                    )
-                                    .map((item) => item.id),
-                                  alternative.id,
-                                ]),
-                              ]);
-                              setAnswer(undefined);
-                              setLastQuery("");
-                              setShop(initialShop);
-                              setToast("已换好并锁定这套单品，可逐件解锁");
-                            }}
-                          >
-                            换成{alternative.name} <ArrowRight size={14} />
-                          </button>
-                        )}
-                      </p>
-                    )}
-                    {!advice &&
-                      weather.source !== "sample" &&
-                      outfit.forecastAvailable && <p>{outfit.thermal}</p>}
-                  </div>
-                  {outfit.items.length > 0 ? (
-                    <div className="outfit-grid">
-                      {outfit.items.map((item) => (
-                        <OutfitItem
-                          key={item.id}
-                          item={item}
-                          locked={locked.includes(item.id)}
-                          onLock={() => toggleLock(item.id)}
-                          onOpen={() => setOverlay({ kind: "garment", item })}
-                        />
-                      ))}
-                    </div>
-                  ) : (
-                    <EmptyState
-                      icon={<Shirt size={28} />}
-                      title="没有符合条件的可穿单品"
-                    >
-                      <button
-                        className="button secondary"
-                        onClick={() => setOverlay({ kind: "garment" })}
-                      >
-                        <Plus size={17} /> 添加单品
-                      </button>
-                    </EmptyState>
-                  )}
-                  {outfit.missing.length > 0 && (
-                    <p className="inline-notice">
-                      {away && outfit.date === day
-                        ? "随身清单暂缺"
-                        : "衣橱暂缺"}
-                      ：{outfit.missing.join("、")}
-                    </p>
-                  )}
-                  {outfit.items.length > 0 && (
-                    <div
-                      className="outfit-utilities"
-                      aria-label="搭配收藏与反馈"
-                    >
-                      <button
-                        className={liked ? "choice selected" : "choice"}
-                        type="button"
-                        aria-pressed={liked}
-                        onClick={() =>
-                          teach(currentIds, "like", outfit.occasion)
-                        }
-                      >
-                        <ThumbsUp size={15} />
-                        喜欢这套
-                      </button>
-                      <button
-                        className="choice"
-                        type="button"
-                        onClick={() =>
-                          setOverlay({
-                            kind: "feedback",
-                            items: outfit.items,
-                            scene: outfit.occasion,
-                          })
-                        }
-                      >
-                        <ThumbsDown size={15} />
-                        调整反馈
-                      </button>
-                      <button
-                        className={savedLook ? "choice selected" : "choice"}
-                        type="button"
-                        onClick={saveLook}
-                      >
-                        <Bookmark size={15} />
-                        {savedLook ? "查看收藏" : "收藏搭配"}
-                      </button>
-                    </div>
-                  )}
-                  <div className="outfit-actions">
-                    {outfit.date === day && (
-                      <button
-                        className="text-button carry-button"
-                        onClick={() => setOverlay({ kind: "travel" })}
-                      >
-                        {away ? "已出门 · 编辑随身清单" : "设置随身清单"}
-                        <ChevronRight size={15} />
-                      </button>
-                    )}
-                    <button
-                      className="button primary"
-                      onClick={() => setOverlay({ kind: "try-on" })}
-                    >
-                      AI 真人试衣间
-                    </button>
-                    {todayPrimary && currentIds.length > 1 && (
-                      <button
-                        className="button secondary"
-                        onClick={() =>
-                          setOverlay({
-                            kind: "try-on",
-                            initialId: todayPrimary.id,
-                            initialExtras: currentIds,
-                          })
-                        }
-                      >
-                        <ScanLine size={16} />
-                        整套试穿
-                      </button>
-                    )}
-                    <button
-                      className="button secondary"
-                      onClick={() => setOverlay({ kind: "fitting" })}
-                      disabled={!outfit.items.length}
-                    >
-                      <ScanLine size={17} /> 尺码参考
-                    </button>
-                    <button
-                      className="button secondary"
-                      disabled={!outfit.items.length}
-                      onClick={() =>
-                        setOverlay({ kind: "share", group: outfit.items })
-                      }
-                    >
-                      分享穿搭
-                    </button>
-                    <button
-                      className="button primary"
-                      disabled={
-                        shop.later ||
-                        outfit.date !== day ||
-                        !outfit.items.length
-                      }
-                      onClick={markWorn}
-                    >
-                      <Check size={17} />{" "}
-                      {worn?.names.join("|") ===
-                      outfit.items.map((item) => item.name).join("|")
-                        ? "已记录实穿"
-                        : "今天穿这套"}
-                    </button>
-                  </div>
-                </>
+                <EmptyState
+                  icon={<Shirt size={28} />}
+                  title="没有符合条件的可穿单品"
+                >
+                  <button
+                    className="button secondary"
+                    onClick={() => setOverlay({ kind: "garment" })}
+                  >
+                    <Plus size={17} /> 添加单品
+                  </button>
+                </EmptyState>
               )}
+              {outfit.missing.length > 0 && (
+                <p className="inline-notice">
+                  {away && outfit.date === day ? "随身清单暂缺" : "衣橱暂缺"}：
+                  {outfit.missing.join("、")}
+                </p>
+              )}
+              {selected && !alreadyWorn && (
+                <p className="inline-notice">
+                  这套已选定，确认实际穿过后才会计次。
+                  <button
+                    className="text-button"
+                    onClick={() =>
+                      setData((d) => ({ ...d, selection: undefined }))
+                    }
+                  >
+                    取消选定
+                  </button>
+                </p>
+              )}
+              <div className="look-footer">
+                <div className="look-tools">
+                  <button
+                    className="tool-link"
+                    aria-pressed={!!savedLook}
+                    onClick={saveLook}
+                    disabled={!currentIds.length}
+                  >
+                    <Bookmark
+                      size={17}
+                      fill={savedLook ? "currentColor" : "none"}
+                    />
+                    {savedLook ? "查看收藏" : "收藏"}
+                  </button>
+                  {canShop && (
+                    <button
+                      className="tool-link shopping-launch"
+                      onClick={openShopping}
+                      aria-label="衣橱加一件"
+                    >
+                      <Plus size={16} />
+                      <span>衣橱加一件</span>
+                    </button>
+                  )}
+                  <button
+                    className="tool-link"
+                    onClick={() => setOverlay({ kind: "tools" })}
+                  >
+                    <Ellipsis size={18} />
+                    更多
+                  </button>
+                </div>
+                <div className="fit-buttons">
+                  {todayPrimary && currentIds.length > 1 && (
+                    <button
+                      className="button secondary"
+                      onClick={() =>
+                        setOverlay({
+                          kind: "try-on",
+                          initialId: todayPrimary.id,
+                          initialExtras: currentIds,
+                        })
+                      }
+                    >
+                      <ScanLine size={17} />
+                      整套试穿
+                    </button>
+                  )}
+                  {outfit.items.some(isExample) ? (
+                    <button
+                      className="button primary"
+                      onClick={() => navigate("wardrobe")}
+                    >
+                      <Shirt size={16} />
+                      完善衣橱
+                    </button>
+                  ) : (
+                    outfit.date === day &&
+                    !shop.later &&
+                    currentIds.length > 0 && (
+                      <button
+                        className="button primary"
+                        disabled={!complete || alreadyWorn || busy}
+                        onClick={markWorn}
+                      >
+                        <Check size={17} />
+                        {alreadyWorn
+                          ? "已记录实穿"
+                          : selected
+                            ? worn
+                              ? "更正今日实穿"
+                              : "确认实际穿了"
+                            : "今天穿这套"}
+                      </button>
+                    )
+                  )}
+                </div>
+              </div>
             </section>
 
             {shop.deferred && data.preferences.shopping && !busy && (
@@ -1224,141 +1876,70 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                       later: true,
                       open: true,
                     });
+                    focusShopping();
                   }}
                 >
                   下次备选 · 以后再买
                 </button>
               </div>
             )}
-            {!!isShoppingVisible ? (
-              <OfferPanel
-                request={shop}
-                control={control}
-                track={track}
-                origin={origin}
-                selectColor={(c) => {
-                  chosenColor.current = c.replace(/色$/, "");
-                }}
-                reuse={(g) => {
-                  setLocked((ids) => [
-                    ...ids.filter(
-                      (id) =>
-                        data.wardrobe.find((i) => i.id === id)?.category !==
-                        g.category,
-                    ),
-                    g.id,
-                  ]);
-                  setShopDismissed(true);
-                  setShop({ ...shop, open: false });
-                  setAnswer(undefined);
-                  focusOutfit();
-                  setToast("已换成衣橱里的" + g.name);
-                }}
-                compare={(item) => setOverlay({ kind: "compare", item })}
-                share={(group, category) =>
-                  setOverlay({ kind: "share", group, category })
-                }
-                skipped={skipped}
-                setSkipped={setSkipped}
-                change={setShop}
-                outfit={outfit}
-                gap={gap}
-                owned={data.wardrobe.filter(
-                  (g) =>
-                    g.available &&
-                    !data.feedback.some(
-                      (f) => f.id === g.id && f.kind === "dislike",
-                    ),
-                )}
-                wishes={data.wishes}
-                notes={data.preferences.styleNotes ?? ""}
-                pins={inputs.locked}
-                save={(w, fit) =>
-                  saveWish(
-                    w,
-                    fit,
-                    fit && w.trialIds?.length ? w.trialIds : undefined,
-                  )
-                }
-                advise={(item) => setOverlay({ kind: "advice", item })}
-                notice={setToast}
-                saveOriginal={() => {
-                  if (!savedLook) saveLook();
-                  setShopDismissed(true);
-                  setShop({ ...shop, open: false });
-                }}
-                dismiss={() => {
-                  setShopDismissed(true);
-                  setShop({ ...shop, open: false });
-                }}
-              />
-            ) : (
-              canShop && (
-                <div className="add-one">
-                  <button
-                    className="choice"
-                    onClick={() => {
-                      startShopping();
-                      setShopDismissed(false);
-                      setShop({ ...shop, later: true, open: true });
-                    }}
-                  >
-                    <Plus size={16} />{" "}
-                    {gap ? "提前准备 · 找" + gap : "提前准备 · 试试加一件"}
-                  </button>
-                </div>
-              )
-            )}
-
+            {!shop.direct && offersPanel}
             <div className="under-grid">
-              <section className="quiet-panel">
-                <div className="section-heading">
-                  <div>
-                    <h2>分时穿法</h2>
-                    <p>
-                      {outfit.date === day
-                        ? "随今天的行程调整衣物"
-                        : humanDate(outfit.date)}
-                    </p>
-                  </div>
-                  <button
-                    className="text-button"
-                    onClick={() => navigate("schedule")}
-                  >
-                    查看日程
-                    <ArrowRight size={15} />
-                  </button>
-                </div>
-                <div className="wear-steps">
-                  {outfit.segments.map((part, index) => (
-                    <div className="wear-step" key={`${part.time}-${index}`}>
-                      <span className="step-icon">
-                        {index === 0 ? (
-                          <Sun size={18} />
-                        ) : index === 1 ? (
-                          <Clock3 size={17} />
-                        ) : (
-                          <CloudSun size={18} />
-                        )}
-                      </span>
-                      <div>
-                        <strong>{part.label}</strong>
-                        <small>{part.action}</small>
-                      </div>
-                      <time>{part.time}</time>
+              <details className="day-tips">
+                <summary>
+                  <Clock3 size={17} />
+                  分时穿法
+                  <ChevronDown size={16} />
+                </summary>
+                <section className="quiet-panel">
+                  <div className="section-heading">
+                    <div>
+                      <h2>分时穿法</h2>
+                      <p>
+                        {outfit.date === day
+                          ? "随今天的行程调整衣物"
+                          : humanDate(outfit.date)}
+                      </p>
                     </div>
-                  ))}
-                </div>
-              </section>
-              <section className="quiet-panel log-panel">
-                <div className="section-heading">
-                  <div>
-                    <h2>今天的体感</h2>
-                    <p>你的实穿反馈会调整后续的保暖建议。</p>
+                    <button
+                      className="text-button"
+                      onClick={() => navigate("schedule")}
+                    >
+                      查看日程
+                      <ArrowRight size={15} />
+                    </button>
                   </div>
-                  <History size={22} strokeWidth={1.5} />
-                </div>
-                {worn ? (
+                  <div className="wear-steps">
+                    {outfit.segments.map((part, index) => (
+                      <div className="wear-step" key={`${part.time}-${index}`}>
+                        <span className="step-icon">
+                          {index === 0 ? (
+                            <Sun size={18} />
+                          ) : index === 1 ? (
+                            <Clock3 size={17} />
+                          ) : (
+                            <CloudSun size={18} />
+                          )}
+                        </span>
+                        <div>
+                          <strong>{part.label}</strong>
+                          <small>{part.action}</small>
+                        </div>
+                        <time>{part.time}</time>
+                      </div>
+                    ))}
+                  </div>
+                </section>
+              </details>
+              {worn && (
+                <section className="quiet-panel log-panel">
+                  <div className="section-heading">
+                    <div>
+                      <h2>今天的体感</h2>
+                      <p>你的实穿反馈会调整后续的保暖建议。</p>
+                    </div>
+                    <History size={22} strokeWidth={1.5} />
+                  </div>
                   <>
                     <p className="worn-label">
                       <Check size={15} /> 已记录 {worn.names.length} 件单品
@@ -1380,13 +1961,8 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                       ))}
                     </div>
                   </>
-                ) : (
-                  <button className="text-button" onClick={focusOutfit}>
-                    去记录今日搭配
-                    <ArrowDown size={15} />
-                  </button>
-                )}
-              </section>
+                </section>
+              )}
             </div>
           </div>
         )}
@@ -1470,11 +2046,21 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                           {item.seasons?.length
                             ? ` · ${item.seasons.join("／")}`
                             : ""}
-                          {item.available ? "" : " · 暂不可穿"}
+                          {item.available
+                            ? ""
+                            : " · " + (item.unavailableReason ?? "暂不可穿")}
                         </small>
                         <strong>{item.name}</strong>
                       </span>
                     </button>
+                    {item.available && (
+                      <button
+                        className="text-button wardrobe-fit"
+                        onClick={() => startWith([item])}
+                      >
+                        用它搭配
+                      </button>
+                    )}
                     {canFit(item.category) && (
                       <button
                         className="text-button wardrobe-fit"
@@ -1557,7 +2143,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
             <div className="page-heading">
               <div>
                 <h1>日程计划</h1>
-                <p>把出门时间和场合交给衣境，搭配会跟着行程调整。</p>
+                <p>添加行程，按场合安排穿搭。</p>
               </div>
               <div className="wardrobe-actions">
                 <button
@@ -1599,7 +2185,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                   type="button"
                   className="text-button"
                   onClick={() => {
-                    setShop(initialShop);
+                    restore();
                     setIntent({ ...localIntent(""), dayOffset: 1 });
                     setRevision(0);
                     setLocked([]);
@@ -1636,6 +2222,95 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                 ),
               )}
             </div>
+            <section className="quiet-panel week-plan">
+              <div className="section-heading">
+                <div>
+                  <h2>未来七天穿什么</h2>
+                  <p>根据日程和本人衣橱安排，尽量不重复上下装组合。</p>
+                </div>
+                <button
+                  className="button secondary"
+                  aria-expanded={weekOpen}
+                  onClick={() => setWeekOpen(!weekOpen)}
+                >
+                  {weekOpen ? "收起" : "生成周计划"}
+                </button>
+              </div>
+              {weekOpen && (
+                <>
+                  <p className="form-note">
+                    没有预报的日期先参考当前天气条件。保留已预选的单品，草案不会写入实穿记录。
+                  </p>
+                  {week.map((entry, index) => {
+                    const existing = data.tomorrowPicks[entry.date] ?? [];
+                    const fixed = existing.length > 0;
+                    return (
+                      <div className="week-day" key={entry.date}>
+                        <div>
+                          <strong>
+                            {humanDate(entry.date)} · {entry.scene}
+                          </strong>
+                          <p>
+                            {entry.items.map((g) => g.name).join("、") ||
+                              "暂无可穿单品"}
+                          </p>
+                          <small>
+                            {entry.hasForecast ? "有预报" : "预报待核实"}
+                            {entry.repeated ? " · 核心组合重复" : ""}
+                            {fixed ? " · 已有预选" : ""}
+                            {entry.missing.length > 0
+                              ? " · 缺" + entry.missing.join("、")
+                              : ""}
+                            {!!entry.unavailable.length &&
+                              " · 预选不可用，请核对"}
+                          </small>
+                        </div>
+                        <div className="week-actions">
+                          <button
+                            className="text-button"
+                            onClick={() => {
+                              restore();
+                              setIntent({
+                                ...localIntent(""),
+                                dayOffset: index,
+                                onlyOwned: true,
+                              });
+                              setChoice(entry.items.map((g) => g.id));
+                              setLastQuery(
+                                "查看" + humanDate(entry.date) + "搭配",
+                              );
+                              navigate("today");
+                              focusOutfit();
+                            }}
+                          >
+                            查看搭配
+                          </button>
+                          {!!index && (
+                            <button
+                              className="choice"
+                              disabled={!fixed && !entry.valid}
+                              onClick={() =>
+                                setData((d) => ({
+                                  ...d,
+                                  tomorrowPicks: {
+                                    ...d.tomorrowPicks,
+                                    [entry.date]: fixed
+                                      ? []
+                                      : entry.items.map((g) => g.id),
+                                  },
+                                }))
+                              }
+                            >
+                              {fixed ? "解除预选" : "存入计划"}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </>
+              )}
+            </section>
             <section className="quiet-panel schedule-list">
               <div className="section-heading">
                 <div>
@@ -1708,7 +2383,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
             <div className="page-heading">
               <div>
                 <h1>待购清单</h1>
-                <p>上装、外套和下装都能用本人照片试穿，到手后再加入衣橱。</p>
+                <p>用照片试穿，买到后再加入衣橱。</p>
               </div>
               <button
                 className="button primary"
@@ -1724,7 +2399,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                   startShopping("wishlist");
                   setShop({ ...initialShop, later: true, open: true });
                   navigate("today");
-                  focusOutfit();
+                  focusShopping();
                 }}
               >
                 <Plus size={16} /> 用现有搭配找商品
@@ -1753,7 +2428,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                               later: true,
                             });
                             navigate("today");
-                            focusOutfit();
+                            focusShopping();
                           }
                         : undefined
                     }
@@ -1788,13 +2463,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
               </div>
             ) : (
               <EmptyState icon={<Heart size={31} />} title="还没有待购商品">
-                <p>在穿搭里试试加一件，或直接导入商品链接。</p>
-                <button
-                  className="button secondary"
-                  onClick={() => setOverlay({ kind: "wish" })}
-                >
-                  <Link2 size={16} /> 导入商品链接
-                </button>
+                <p>导入商品链接，或从搭配里挑一件加入清单。</p>
               </EmptyState>
             )}
           </div>
@@ -1810,8 +2479,23 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
             </div>
             <section className="quiet-panel preference-panel">
               <div>
+                <h2>聊天偏好记忆</h2>
+                <p>
+                  {journal.enabled ? "已开启" : "已关闭"} ·{" "}
+                  {journal.entries.length} 条，仅在本机使用
+                </p>
+              </div>
+              <button
+                className="button secondary"
+                onClick={() => setOverlay({ kind: "memory" })}
+              >
+                管理记忆
+              </button>
+            </section>
+            <section className="quiet-panel preference-panel">
+              <div>
                 <h2>天气地点</h2>
-                <p>选择常用城市，或搜索、自定义天气地点。</p>
+                <p>搜索或自定义常用地点。</p>
               </div>
               <button
                 className="button secondary"
@@ -1925,7 +2609,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                 )}
               </div>
             </section>
-            <section className="quiet-panel preference-panel">
+            <section className="quiet-panel preference-panel study-panel">
               <label>
                 <input
                   type="checkbox"
@@ -1971,6 +2655,20 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                 90 天，可随时退出。
               </p>
             </section>
+            {android && (
+              <section className="quiet-panel preference-panel">
+                <div>
+                  <h2>旧版衣境</h2>
+                  <p>查看升级前的本机记录。两个版本的后续修改分别保存。</p>
+                </div>
+                <button
+                  className="button secondary"
+                  onClick={android.openLegacy}
+                >
+                  打开旧版
+                </button>
+              </section>
+            )}
             <MeasurementsForm
               value={data.preferences.measurements}
               onSave={(measurements) => {
@@ -2043,12 +2741,24 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                         <small>{log.names.join("、")}</small>
                       </div>
                       {log.feedback && <span>{log.feedback}</span>}
+                      <button
+                        className="text-button"
+                        onClick={() => {
+                          if (window.confirm("删除这一天的实穿记录？"))
+                            setData((d) => ({
+                              ...d,
+                              logs: d.logs.filter((l) => l.date !== log.date),
+                            }));
+                        }}
+                      >
+                        删除记录
+                      </button>
                     </div>
                   ))}
                 </div>
               ) : (
                 <p className="form-note">
-                  在今日搭配点「今天穿这套」即可开始记录。
+                  选定本人搭配后，点「确认实际穿了」记录。
                 </p>
               )}
             </section>
@@ -2061,6 +2771,11 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
           <a
             key={id}
             href={`#${id}`}
+            aria-description={
+              id === "wishlist" && data.wishes.length
+                ? data.wishes.length + " 件待购"
+                : undefined
+            }
             onClick={(event) => {
               event.preventDefault();
               navigate(id);
@@ -2277,6 +2992,12 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
             setData((previous) => ({
               ...previous,
               wardrobe: previous.wardrobe.filter((item) => item.id !== id),
+              tomorrowPicks: Object.fromEntries(
+                Object.entries(previous.tomorrowPicks).map(([date, ids]) => [
+                  date,
+                  ids.filter((i) => i !== id),
+                ]),
+              ),
               wishes: updateTrials(previous.wishes, id),
               feedback: previous.feedback.filter((entry) => entry.id !== id),
             }));
@@ -2284,6 +3005,31 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
             close();
             setToast("单品已删除");
           }}
+        />
+      )}
+      {overlay?.kind === "memory" && (
+        <MemoryEditor
+          journal={journal}
+          initial={pendingRule}
+          onClose={close}
+          onChange={updateMemory}
+        />
+      )}
+      {overlay?.kind === "anchor" && (
+        <AnchorPicker
+          wardrobe={data.wardrobe}
+          initial={anchorText}
+          choose={(g) => startWith([g])}
+          add={(g) => startWith([g], true)}
+          onClose={close}
+        />
+      )}
+      {overlay?.kind === "mirror" && (
+        <Mirror
+          wardrobe={data.wardrobe}
+          choose={(items) => startWith(items)}
+          add={(g) => startWith([g], true)}
+          onClose={close}
         />
       )}
       {overlay?.kind === "plan" && (
@@ -2311,7 +3057,12 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
         />
       )}
       {overlay?.kind === "wish" && (
-        <WishEditor onClose={close} onSave={saveWish} />
+        <WishEditor
+          key={overlay.initialText}
+          initialText={overlay.initialText}
+          onClose={close}
+          onSave={saveWish}
+        />
       )}
       {overlay?.kind === "advice" && (
         <Dialog title="购买决策助手" onClose={close}>
@@ -2511,6 +3262,11 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
                 ...prev,
                 wardrobe: [...prev.wardrobe, ...items],
               }));
+            setChoice([]);
+            setNote("");
+            setTrail([]);
+            setClarifying("");
+            setCompare(false);
             setIntent(next);
             setLocked([...ids, ...items.map((g) => g.id)]);
             setRevision(0);
@@ -2522,7 +3278,8 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
             setShop({ ...initialShop, formal: !date, later: true, open: add });
             close();
             navigate("today");
-            focusOutfit();
+            if (add) focusShopping();
+            else focusOutfit();
           }}
         />
       )}
@@ -2606,6 +3363,127 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
           }}
         />
       )}
+      {overlay?.kind === "weather" && (
+        <Dialog title="天气与地点" onClose={close}>
+          <WeatherPanel
+            weather={weather}
+            locationName={weatherLocation.label}
+            day={day}
+            loading={weatherLoading}
+            onCity={() => setOverlay({ kind: "city" })}
+          />
+          <button
+            className="button secondary switch-city"
+            onClick={() => setOverlay({ kind: "city" })}
+          >
+            <MapPin size={16} />
+            更换地点
+          </button>
+        </Dialog>
+      )}
+      {overlay?.kind === "prompts" && (
+        <Dialog title="想问点什么？" onClose={close}>
+          <div className="prompt-list">
+            {[...quickPrompts, "规划一周穿搭"]
+              .filter(
+                (t) =>
+                  !t.includes("买") ||
+                  (data.preferences.shopping &&
+                    !shopDismissed &&
+                    !shop.blocked),
+              )
+              .map((t) => (
+                <button
+                  key={t}
+                  disabled={busy}
+                  onClick={() => {
+                    close();
+                    void ask(t);
+                  }}
+                >
+                  {t}
+                  <ArrowUpRight size={16} />
+                </button>
+              ))}
+            <button
+              disabled={busy}
+              onClick={() => setOverlay({ kind: "prepare" })}
+            >
+              从一件常穿单品开始
+              <ChevronRight size={16} />
+            </button>
+          </div>
+        </Dialog>
+      )}
+      {overlay?.kind === "tools" && (
+        <Dialog title="搭配工具" onClose={close}>
+          <div className="look-menu">
+            <button onClick={() => setOverlay({ kind: "try-on" })}>
+              <ScanLine />
+              AI 真人试衣间
+            </button>
+            <button
+              onClick={() => setOverlay({ kind: "fitting" })}
+              disabled={!currentIds.length}
+            >
+              <Ruler />
+              尺码参考
+            </button>
+            <button onClick={() => setOverlay({ kind: "memory" })}>
+              <Bookmark />
+              偏好记忆
+            </button>
+            <button
+              disabled={!currentIds.length}
+              onClick={() => setOverlay({ kind: "share", group: outfit.items })}
+            >
+              <Share2 />
+              分享穿搭
+            </button>
+            <button
+              disabled={!currentIds.length}
+              aria-pressed={liked}
+              onClick={() => {
+                teach(currentIds, "like", outfit.occasion);
+                close();
+              }}
+            >
+              <ThumbsUp />
+              {liked ? "取消喜欢" : "喜欢这套"}
+            </button>
+            <button
+              disabled={!currentIds.length}
+              onClick={() =>
+                setOverlay({
+                  kind: "feedback",
+                  items: outfit.items,
+                  scene: outfit.occasion,
+                })
+              }
+            >
+              <ThumbsDown />
+              调整反馈
+            </button>
+            {outfit.date === day && (
+              <button onClick={() => setOverlay({ kind: "travel" })}>
+                <Luggage />
+                {away ? "编辑随身清单" : "设置随身清单"}
+              </button>
+            )}
+
+            <button
+              disabled={busy}
+              onClick={() => {
+                close();
+                void ask(intent.tone === "休闲" ? "更正式一点" : "更休闲一点");
+              }}
+            >
+              <Sparkles />
+              {intent.tone === "休闲" ? "更正式一点" : "更休闲一点"}
+            </button>
+          </div>
+        </Dialog>
+      )}
       {overlay?.kind === "help" && (
         <Dialog title="怎样用衣境？" onClose={close}>
           <div className="help-list">
@@ -2619,7 +3497,7 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
             </p>
             <p>
               <strong>3. 记录实际穿着</strong>
-              按「今天穿这套」，再选择你当时的体感。
+              选好后点「今天穿这套」，实际穿过再确认并记录体感。
             </p>
             <p className="form-note">
               此工作台的衣橱和日程保存在当前浏览器。试衣照片只在你主动生成时提交。
@@ -2627,12 +3505,10 @@ export default function Workspace({ initialDay }: { initialDay: string }) {
           </div>
         </Dialog>
       )}
-      {toast && (
-        <div className="toast" role="status">
-          <Check size={17} />
-          {toast}
-        </div>
-      )}
+      <div className="toast" role="status" data-show={!!toast}>
+        <Check size={17} />
+        {toast}
+      </div>
     </div>
   );
 }

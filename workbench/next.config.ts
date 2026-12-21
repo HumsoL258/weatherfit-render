@@ -6,6 +6,16 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       {
+        source: "/",
+        headers: [
+          {
+            key: "Content-Security-Policy",
+            value:
+              "connect-src 'self' blob: data: https://api.open-meteo.com https://geocoding-api.open-meteo.com",
+          },
+        ],
+      },
+      {
         source: "/fashion/vision/:path*",
         headers: [{ key: "Cache-Control", value: "public, max-age=604800" }],
       },

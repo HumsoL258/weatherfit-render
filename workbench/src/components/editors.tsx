@@ -69,6 +69,13 @@ export function GarmentEditor({
         style: fields.get("style") as Style,
         warmth: Number(fields.get("warmth")),
         available: fields.get("available") === "yes",
+        unavailableReason:
+          fields.get("available") === "送洗"
+            ? "送洗"
+            : fields.get("available") === "收纳"
+              ? "收纳"
+              : undefined,
+        purchasedOn: String(fields.get("purchasedOn") ?? "") || undefined,
         image,
         material: fields.get("material") as Material,
         seasons: fields.getAll("seasons") as Season[],
@@ -221,14 +228,29 @@ export function GarmentEditor({
           </label>
         </div>
         <label>
+          购买日期（选填）
+          <input
+            type="date"
+            name="purchasedOn"
+            defaultValue={item?.purchasedOn}
+            max={localDate()}
+          />
+        </label>
+        <label>
           可穿状态
           <select
             name="available"
             aria-label="可穿状态"
-            defaultValue={item?.available === false ? "no" : "yes"}
+            defaultValue={
+              item?.available === false
+                ? (item.unavailableReason ?? "no")
+                : "yes"
+            }
           >
             <option value="yes">可穿</option>
             <option value="no">暂不可穿</option>
+            <option>送洗</option>
+            <option>收纳</option>
           </select>
         </label>
         <div
@@ -379,16 +401,23 @@ export function PlanEditor({
 }
 
 export function WishEditor({
+  initialText = "",
   onClose,
   onSave,
 }: {
   onClose: () => void;
   onSave: (item: Wish, fit: boolean) => void;
+  initialText?: string;
 }) {
-  const [link, setLink] = useState("");
+  const parsedShare = parseShopShare(initialText);
+  const initialName =
+    parsedShare.urls.length > 1 ? "" : (parsedShare.title ?? "");
+  const [link, setLink] = useState(initialText);
   const [index, select] = useState(0);
-  const [name, setName] = useState("");
-  const [category, choose] = useState<Category>("上装");
+  const [name, setName] = useState(initialName);
+  const [category, choose] = useState<Category>(
+    () => parseShop(initialName).category ?? "上装",
+  );
   const [price, record] = useState("");
   const [image, setImage] = useState<string>();
   const [notice, setNotice] = useState("");

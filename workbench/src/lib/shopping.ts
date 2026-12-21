@@ -3,6 +3,7 @@ import { sameProduct } from "./product-key";
 import catalog from "../../shared/offers.json";
 import rules from "../../shared/shopping-rules.json";
 import {
+  isDress,
   markets,
   type Category,
   type Garment,
@@ -30,6 +31,7 @@ export type ExternalProduct = Pick<
   checked: string;
   market: Market;
   url: string;
+  image?: string;
   ad?: boolean;
   commission?: boolean;
 };
@@ -39,7 +41,7 @@ export function toOffer(item: ExternalProduct): Offer {
     shopId: item.market,
     priceNote: "查款时的页面标价，结算前请复核",
     match: [],
-    images: [],
+    images: item.image ? [item.image] : [],
   };
 }
 export type Quote = OfferDetails & {
@@ -54,6 +56,9 @@ export const productUrl = (offer: Offer) =>
 export const fits = ["不限", "女", "男"];
 export const kinds = ["不限", "西装", "开衫", "风衣", "夹克", "棉服", "大衣"];
 export type ShopRequest = {
+  /** The homepage composer owns this query, even if it requires manual verification. */
+  direct?: string;
+  brief?: import("./shop-planner").ShopBrief;
   blocked: boolean;
   later: boolean;
   open: boolean;
@@ -115,6 +120,33 @@ function yuan(token: string) {
   return result + Number("0." + (fraction ?? "0"));
 }
 
+const kindsByLength = Object.keys(rules.kinds).sort(
+  (a, b) => b.length - a.length,
+);
+const kindPattern = new RegExp(kindsByLength.join("|"));
+export const physicalProduct = new RegExp(
+  [...Object.keys(rules.categories), ...kindsByLength].join("|"),
+);
+const productAsk = new RegExp(rules.productAsk);
+const clothingQuery = new RegExp(
+  "^(?:(?:男|女)[款士生装]|(?:纯|深|浅)?(?:藏青|卡其|黑|灰|白|黄|蓝|棕|粉|红|紫|绿|米)色?的?|宽松|修身|圆领|高领|套头|短款|长款)*(?:" +
+    kindsByLength.join("|") +
+    "|外套|上衣|下装|上装|鞋子|裤子|配饰)[?？。！!]*$",
+);
+
+export const wardrobeQuestion =
+  /衣橱|衣柜|我[已还现]?有|我没有|这[件条双款]|那[件条双款]|现有|已有|自己[的穿]|穿什么|穿哪|(?:怎么|如何|怎样)[穿搭配]|穿搭|[穿搭]法|搭配(?:建议|方案|[呢吗？?]|$)|搭什么|配什么|穿起来|穿.{0,12}怎么样|适合我吗|好看吗|只换|换掉|锁定|解锁|记住|不(?:想|用|要|需要)推荐/;
+
+// A search for a product can be phrased as a question or a short noun phrase.
+export function isProductSearch(message: string) {
+  if (wardrobeQuestion.test(message)) return false;
+  const wanted = message.replace(new RegExp(rules.avoid, "g"), "");
+  return (
+    clothingQuery.test(message) ||
+    (productAsk.test(wanted) && physicalProduct.test(wanted))
+  );
+}
+
 export function parseShop(input: string, old = initialShop): ShopRequest {
   const message = input.normalize("NFKC").replace(/\s/g, "");
   const has = (pattern: string) => new RegExp(pattern).test(message);
@@ -125,7 +157,9 @@ export function parseShop(input: string, old = initialShop): ShopRequest {
   const preferred = message.replace(new RegExp(rules.avoid, "g"), "");
   const denied = new RegExp(rules.deny).test(preferred);
   // A price range contributes its upper endpoint. Never exceed another, lower ceiling.
-  const money = message.replace(new RegExp(rules.budgetRange, "g"), "$1元");
+  const money = message
+    .replace(/预算(?:改成|调到|改为|降到|提高到|调整为|降低到)/g, "预算")
+    .replace(new RegExp(rules.budgetRange, "g"), "$1元");
   const amounts = Array.from(
     money.matchAll(new RegExp(rules.budget, "g")),
     (m) => yuan(m[1] ?? m[2]),
@@ -147,8 +181,10 @@ export function parseShop(input: string, old = initialShop): ShopRequest {
     /(?:不要|不用|不看|别用|排除|除了)(京东|淘宝|天猫|拼多多|唯品会|H&M|ZARA)/i.test(
       message,
     );
+  const productSearch = isProductSearch(message);
   const requested =
     has(rules.want) ||
+    productSearch ||
     limit !== undefined ||
     !!platform ||
     (switchSource && old.open);
@@ -182,14 +218,20 @@ export function parseShop(input: string, old = initialShop): ShopRequest {
     urgent ||
     denied ||
     budget === 0 ||
-    (old.blocked && !has(rules.resume) && !has(rules.newTime));
+    (old.blocked &&
+      !productSearch &&
+      !has(rules.resume) &&
+      !has(rules.newTime));
   const deferred = urgent && !denied && has(rules.futurePurchase);
-  const target = preferred
+  const description = preferred
     .split(/[，。；,！;!]/)
     .filter((s) => !/保留|锁定|别换|不换/.test(s) || /买|添/.test(s))
-    .join(" ")
-    .replace(/.*(?:买|添置|添一件)/, "");
-  const key = Object.keys(rules.kinds).find((k) => target.includes(k)) as
+    .join(" ");
+  // “买件毛衣” and “黑色毛衣在哪里买” place the target on opposite sides of 买.
+  const afterBuy = description.replace(/.*(?:买|添置|添一件)/, "");
+  const target = physicalProduct.test(afterBuy) ? afterBuy : description;
+  // Find the first product in the query, preferring "西装裤" over "西装".
+  const key = target.match(kindPattern)?.[0] as
     keyof typeof rules.kinds | undefined;
   const category = Object.entries(rules.categories).find(([pattern]) =>
     new RegExp(pattern).test(key ? rules.kinds[key] : target),
@@ -214,8 +256,9 @@ export function parseShop(input: string, old = initialShop): ShopRequest {
   }
   if (changeColor && prior.color) avoid.add(prior.color.replace(/色$/, ""));
   if (color) avoid.delete(color);
+  if (key) avoid.delete(kind);
   for (const m of message.matchAll(new RegExp(rules.avoid, "g")))
-    avoid.add(m[1]);
+    avoid.add(rules.kinds[m[1] as keyof typeof rules.kinds] ?? m[1]);
   const previous = prior.strict && !has(rules.relax) ? prior.strictReason : "";
   const waived = message.match(new RegExp(rules.waive, "g"))?.join(" ") ?? "";
   const needed = checks.filter(
@@ -243,7 +286,7 @@ export function parseShop(input: string, old = initialShop): ShopRequest {
     open: !blocked && (requested || prior.open),
     budget,
     category: category ?? (unknown ? "配饰" : prior.category),
-    kind,
+    kind: avoid.has(kind) ? "" : kind,
     color: anyColor
       ? ""
       : (color ?? (changeColor || avoid.has(prior.color) ? "" : prior.color)),
@@ -290,7 +333,8 @@ export function rankOffers(
   pool: Offer[] = catalog.items,
 ) {
   if (req.blocked || req.strict) return [];
-  const formal = req.formal || outfit.occasion === "正式会面";
+  const scene = req.brief?.plan.occasion ?? outfit.occasion;
+  const formal = req.formal || scene === "正式会面";
   const avoid = [
     ...req.avoid,
     ...Array.from(notes.matchAll(new RegExp(rules.avoid, "g")), (m) => m[1]),
@@ -306,7 +350,7 @@ export function rankOffers(
         : /开衫|风衣/.test(o.kind)
           ? 0.5
           : 0.17
-      : /运动|户外/.test(outfit.occasion)
+      : /运动|户外/.test(scene)
         ? /运动|夹克|风衣/.test(o.kind)
           ? 1
           : 0.25
@@ -345,6 +389,7 @@ export function rankOffers(
       (o.images.length > 1 ? 0.2 : 0);
     const value =
       40 * (occasion * 0.8 + weather * 0.2) +
+      (req.brief?.plan.kind === o.kind ? 16 : 0) +
       30 * reuse +
       20 * preference +
       10 * (0.75 / (1 + o.price / 200) + 0.25 * info);
@@ -361,7 +406,7 @@ export function rankOffers(
         (!req.fit || o.fit === "通用" || o.fit === req.fit) &&
         (!req.color || o.color.includes(req.color)) &&
         !avoid.some((a) =>
-          (o.name + o.color + o.fit + "款" + o.fit + "装").includes(a),
+          (o.name + o.kind + o.color + o.fit + "款" + o.fit + "装").includes(a),
         ) &&
         !owned.some((g) => sameProduct(g.sourceUrl, productUrl(o))),
     )
@@ -417,47 +462,73 @@ export function trialLooks(
   pins: string[],
   offer?: Offer,
 ) {
-  const base = outfit.items.filter((g) => g.category !== category);
+  const remaining = outfit.items.filter((g) => g.category !== category);
   if (
     outfit.missing.some((c) => c !== category) ||
-    outfit.items.some((g) => g.category === category && pins.includes(g.id)) ||
-    !base.length
+    pins.some((id) => !remaining.some((g) => g.id === id)) ||
+    (["上装", "下装"].includes(category) && outfit.items.some(isDress)) ||
+    !remaining.length
   )
     return [];
-  const allowExamples = base.some(isExample);
-  const variants = new Map<string, Garment[]>();
-  const add = (group: Garment[]) => {
-    if (group.some((g) => !g.available || (!allowExamples && isExample(g))))
-      return;
-    if (offer && compatibility(group, offer) < 1.5) return;
-    if (
-      offer &&
-      offer.category === "外套" &&
-      group.some(
-        (g) => g.category === "上装" && g.warmth > estimatedWarmth(offer),
-      )
-    )
-      return;
-    variants.set(
-      group
-        .map((g) => g.id)
-        .sort()
-        .join("|"),
-      group,
+
+  // Use the filtered options so exclusions from the conversation still apply.
+  // Resolve every example slot before varying a single item around that look.
+  const slots = remaining.map((item) => {
+    const dress = isDress(item);
+    const maxWarmth =
+      offer?.category === "外套" && item.category === "上装"
+        ? estimatedWarmth(offer)
+        : Infinity;
+    const options = pins.includes(item.id)
+      ? []
+      : (outfit.options.find((list) => list[0]?.category === item.category) ??
+        []);
+    const pool = [item, ...options].filter(
+      (g) =>
+        g.available &&
+        g.category === item.category &&
+        isDress(g) === dress &&
+        g.warmth <= maxWarmth,
     );
-  };
-  add(base);
-  for (const item of base) {
-    if (pins.includes(item.id)) continue;
-    const alternatives =
-      outfit.options.find((group) => group[0]?.category === item.category) ??
-      [];
-    for (const alt of alternatives.slice(0, 8))
-      if (alt.id !== item.id)
-        add(base.map((g) => (g.id === item.id ? alt : g)));
+    const personal = pool.filter((g) => !isExample(g));
+    const choices = personal.length || !isExample(item) ? personal : pool;
+    const distinct: Garment[] = [];
+    for (const g of choices) {
+      if (
+        !distinct.some(
+          (other) => other.id === g.id || other.name.trim() === g.name.trim(),
+        )
+      )
+        distinct.push(g);
+      if (distinct.length === 8) break;
+    }
+    return distinct;
+  });
+  if (slots.some((slot) => !slot.length)) return [];
+  const base = slots.map((slot) => slot[0]);
+  const groups: Garment[][] = [];
+  function add(group: Garment[]) {
+    if (!offer || compatibility(group, offer) >= 1.5) groups.push(group);
   }
-  const groups = [...variants.values()];
+  add(base);
+  slots.forEach((slot, index) => {
+    for (const alt of slot.slice(1))
+      add(base.map((g, i) => (i === index ? alt : g)));
+  });
   if (!offer) return groups.slice(0, 3);
+  if (!groups.length) {
+    // Compatibility is additive. Try the strongest combination without
+    // enumerating all outfits when one substitution is not enough.
+    add(
+      slots.map((slot) =>
+        slot.reduce((best, next) =>
+          compatibility([next], offer) > compatibility([best], offer)
+            ? next
+            : best,
+        ),
+      ),
+    );
+  }
   const chosen: Garment[][] = [];
   while (chosen.length < 3 && groups.length) {
     const score = (group: Garment[]) => {

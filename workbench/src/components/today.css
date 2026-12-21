@@ -1,0 +1,1112 @@
+:root {
+  --paper: #fcfbf8;
+  --surface: #fff;
+  --ink: #2d2824;
+  --muted: #736a62;
+  --line: #e9e4dd;
+  --panel: #f4f1eb;
+  --accent: #93452e;
+  --accent-soft: #f5e9e0;
+  --page-inset: clamp(20px, 5vw, 78px);
+  --content-width: 1160px;
+}
+.app-header {
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
+}
+.masthead,
+.main-content {
+  width: min(calc(100% - 2 * var(--page-inset)), var(--content-width));
+  margin: auto;
+  padding-inline: 0;
+}
+.masthead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 22px;
+  height: 78px;
+}
+.masthead > a {
+  display: flex;
+}
+.masthead .logo-mark {
+  width: 38px;
+  height: 38px;
+}
+.main-links,
+.main-links a,
+.header-tools,
+.sky-toggle,
+.quick-prompts,
+.quick-prompts button,
+.look-heading,
+.look-tools,
+.scene-select,
+.tool-link,
+.look-footer,
+.fit-buttons,
+.prompt-list button,
+.look-menu button,
+.day-tips summary {
+  display: flex;
+  align-items: center;
+}
+.main-links {
+  height: 100%;
+  gap: clamp(18px, 3vw, 44px);
+}
+.main-links a {
+  height: 100%;
+  font-size: 14px;
+  position: relative;
+  color: var(--muted);
+  white-space: nowrap;
+  transition: color 160ms ease;
+}
+.main-links a[aria-current] {
+  color: var(--accent);
+  font-weight: 650;
+}
+.main-links a:after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 2px;
+  background: var(--accent);
+  transform: scaleX(0);
+  transition: transform 210ms var(--ease);
+}
+.main-links a[aria-current]:after {
+  transform: scaleX(1);
+}
+.main-links small {
+  background: var(--accent-soft);
+  color: var(--accent);
+  margin-left: 5px;
+  padding: 0 6px;
+  border-radius: 12px;
+  font-size: 11px;
+}
+.header-tools {
+  gap: 15px;
+}
+.sky-toggle,
+.tool-link,
+.quick-prompts button,
+.swap-piece,
+.ask-box button,
+.look-menu button,
+.prompt-list button {
+  border: none;
+  background: none;
+  padding: 0;
+  transition:
+    transform 155ms var(--ease),
+    color 155ms ease,
+    background-color 155ms ease;
+}
+.sky-toggle {
+  gap: 7px;
+  min-height: 42px;
+  font-size: 13px;
+  font-weight: 560;
+}
+.city-label {
+  max-width: 8em;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.sky-toggle svg:first-child {
+  color: #b06232;
+}
+.sky-toggle small {
+  font-weight: 400;
+  color: var(--muted);
+}
+.switch-city {
+  margin-top: 14px;
+  width: 100%;
+}
+.today-page {
+  padding-top: 24px;
+}
+.hero {
+  isolation: isolate;
+  position: relative;
+  overflow: hidden;
+  border-radius: 22px;
+  background: #efe3d3;
+}
+.hero-image {
+  width: 70%;
+  height: 100%;
+  position: absolute;
+  inset: 0 0 0 auto;
+  object-fit: cover;
+  object-position: 50% 12%;
+  z-index: -2;
+}
+.hero:before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: linear-gradient(90deg, #efe3d3 30%, #efe3d3de 45%, #efe3d300 69%);
+  pointer-events: none;
+}
+.hero-content {
+  padding: clamp(30px, 3vw, 46px) 0 clamp(26px, 2.5vw, 36px) 5.2%;
+  width: min(55%, 570px);
+}
+.hero-date {
+  font-size: 13px;
+  font-weight: 550;
+  letter-spacing: 0.06em;
+  white-space: pre;
+  color: #725540;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.hero-date:before {
+  content: "";
+  width: 25px;
+  height: 1px;
+  background: currentColor;
+}
+.hero h1 {
+  font: 700 clamp(44px, 4.1vw, 62px)/1.26 var(--serif);
+  letter-spacing: -0.055em;
+  margin: 12px 0 24px;
+  color: #352920;
+}
+.hero h1 span {
+  color: var(--accent);
+}
+.ask-box {
+  display: flex;
+  align-items: center;
+  gap: 13px;
+  min-width: 0;
+  background: #fffefa;
+  border-radius: 16px;
+  padding: 8px 8px 8px 19px;
+  color: var(--accent);
+  box-shadow:
+    0 4px 16px #58422810,
+    0 1px 3px #58422808;
+  transition:
+    box-shadow 160ms ease,
+    transform 210ms var(--ease);
+}
+.ask-box:focus-within {
+  box-shadow:
+    0 0 0 2px #a9573d91,
+    0 7px 20px #67483516;
+  transform: translateY(-1px);
+}
+.ask-box input {
+  flex: 1;
+  min-width: 0;
+  font-size: 15px;
+  background: none;
+  border: 0;
+  outline: 0;
+  color: var(--ink);
+  padding: 0;
+}
+.ask-box input::placeholder {
+  color: #867b72;
+}
+.ask-box button {
+  display: grid;
+  place-items: center;
+  width: 42px;
+  height: 42px;
+  background: var(--accent);
+  border-radius: 12px;
+  color: white;
+  flex-shrink: 0;
+}
+.ask-box button:disabled {
+  background: #ba8974;
+}
+.quick-prompts {
+  gap: 24px;
+  margin-top: 12px;
+}
+.quick-prompts button {
+  min-height: 38px;
+  gap: 7px;
+  color: #604635;
+  font-size: 13px;
+  font-weight: 560;
+  white-space: nowrap;
+}
+.quick-prompts svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.7;
+}
+.look-heading {
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.look-heading h2 {
+  font: 700 26px/1.3 var(--sans);
+  letter-spacing: -0.02em;
+}
+.look-heading .look-tools {
+  margin-left: auto;
+}
+.look-tools,
+.fit-buttons {
+  gap: 12px;
+}
+.scene-select {
+  position: relative;
+  border-radius: 8px;
+  gap: 6px;
+  padding: 6px 10px;
+  background: var(--panel);
+  font-size: 13px;
+  color: #665546;
+  min-height: 34px;
+}
+.scene-select select {
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  cursor: pointer;
+  width: 100%;
+  height: 100%;
+}
+.scene-select:focus-within {
+  outline: 2px solid var(--accent);
+}
+.tool-link {
+  gap: 6px;
+  font-size: 13px;
+  min-height: 38px;
+  color: var(--muted);
+  padding: 0 8px;
+  border-radius: 9px;
+  white-space: nowrap;
+  font-weight: 550;
+}
+.tool-link[aria-expanded="true"],
+.tool-link[aria-pressed="true"] {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+.reshuffle {
+  border: 1px solid #ddcabe;
+  color: var(--accent);
+  padding: 0 14px;
+}
+.reshuffle svg,
+.swap-piece svg,
+.day-tips summary svg:last-child {
+  transition: transform 240ms var(--ease);
+}
+.outfit-section {
+  margin-top: 30px;
+}
+.outfit-reason {
+  margin: 3px 0 14px;
+  gap: 9px;
+}
+.consult {
+  gap: 6px;
+  margin: 0;
+}
+.consult-head {
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.consult-head details[open] {
+  order: 3;
+  flex-basis: 100%;
+}
+.consult-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 3px 12px;
+}
+.consult-controls .consult-head {
+  margin-left: auto;
+}
+.consult-controls:has(details[open]) .consult-head {
+  width: 100%;
+}
+.consult .filters button {
+  min-height: 32px;
+}
+.reply-line {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  line-height: 1.7;
+  color: #615950;
+  font-size: 14px;
+  min-width: 0;
+}
+.reply-line > svg {
+  align-self: flex-start;
+  margin-top: 4px;
+  flex-shrink: 0;
+  color: var(--accent);
+}
+.reply-line > small {
+  white-space: nowrap;
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 12px;
+}
+.outfit-grid {
+  gap: 18px;
+}
+.outfit-grid[data-count="5"] {
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+}
+.outfit-grid[data-count="3"] {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.outfit-grid .garment-card {
+  border-radius: 16px;
+  border: 1px solid var(--line);
+  background: var(--surface);
+}
+.outfit-grid .garment-photo {
+  height: clamp(172px, 16.4vw, 226px);
+  background: #eeeae4;
+}
+.outfit-grid .garment-text {
+  min-height: 68px;
+  padding: 12px 48px 12px 16px;
+}
+.outfit-grid .garment-text strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+.outfit-grid .garment-text small {
+  font-size: 12px;
+}
+.outfit-grid .photo-action {
+  width: 36px;
+  height: 36px;
+  top: 12px;
+  right: 12px;
+  background: #fffcf5e8;
+  border: 0;
+  box-shadow: 0 1px 4px #2819110d;
+}
+.outfit-grid .photo-action-active {
+  background: var(--accent);
+  color: white;
+}
+.outfit-grid [data-locked="true"] {
+  border-color: #b8775e;
+}
+.swap-piece {
+  position: absolute;
+  right: 10px;
+  bottom: 15px;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  color: #705d52;
+  border-radius: 50%;
+  background: #f7f4ef;
+}
+.swap-piece:disabled {
+  opacity: 0.36;
+}
+.look-footer {
+  margin-top: 18px;
+  justify-content: space-between;
+  gap: 12px;
+}
+.look-footer .button {
+  min-height: 42px;
+  padding-inline: 18px;
+  border-radius: 11px;
+}
+.look-footer .look-tools {
+  margin-left: -6px;
+}
+.look-menu {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: 1fr 1fr;
+}
+.look-menu button {
+  padding: 14px;
+  gap: 10px;
+  border-radius: 12px;
+  background: var(--panel);
+  font-size: 14px;
+}
+.look-menu svg {
+  width: 18px;
+  height: 18px;
+  color: var(--accent);
+  stroke-width: 1.7;
+}
+.look-menu button:disabled {
+  opacity: 0.46;
+}
+.prompt-list button {
+  width: 100%;
+  min-height: 52px;
+  justify-content: space-between;
+  border-top: 1px solid var(--line);
+  text-align: left;
+}
+.day-tips {
+  grid-column: 1/-1;
+  border-top: 1px solid var(--line);
+}
+.day-tips summary {
+  padding: 16px 0;
+  gap: 8px;
+  color: var(--muted);
+  cursor: pointer;
+  list-style: none;
+  font-size: 14px;
+}
+.day-tips summary::-webkit-details-marker {
+  display: none;
+}
+.day-tips summary svg:last-child {
+  margin-left: auto;
+}
+.day-tips[open] summary svg:last-child {
+  transform: rotate(180deg);
+}
+.under-grid .log-panel {
+  grid-column: 1/-1;
+}
+.wardrobe-grid .garment-card:has(.wardrobe-fit) {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-rows: 1fr auto;
+}
+.wardrobe-grid .garment-target {
+  grid-column: 1/-1;
+}
+.wardrobe-grid .wardrobe-fit:only-of-type,
+.wardrobe-grid .garment-target + .wardrobe-fit:last-child {
+  grid-column: 1/-1;
+}
+.wardrobe-grid .wardrobe-fit + .wardrobe-fit {
+  border-left: 1px solid var(--line);
+}
+.wardrobe-grid .wardrobe-fit {
+  font-size: 12px;
+  min-height: 40px;
+  padding: 6px 4px;
+}
+
+.secondary-page > .quiet-panel + .quiet-panel,
+.secondary-page > .choice + :is(.empty-state, .wish-grid) {
+  margin-top: 14px;
+}
+.preference-panel.study-panel {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+.study-panel label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  min-height: 36px;
+}
+.study-panel input {
+  accent-color: var(--accent);
+  width: 17px;
+  height: 17px;
+}
+@media (max-width: 1040px) {
+  :root {
+    --page-inset: 3.6vw;
+  }
+  .masthead {
+    height: 68px;
+    gap: 12px;
+  }
+  .main-links {
+    gap: 20px;
+  }
+  .main-links a {
+    font-size: 13px;
+  }
+  .header-tools {
+    gap: 7px;
+  }
+  .hero-content {
+    padding-left: 4%;
+    width: 58%;
+  }
+  .quick-prompts {
+    gap: 16px;
+  }
+  .outfit-grid {
+    gap: 12px;
+  }
+  .outfit-grid .garment-text {
+    padding: 10px 40px 10px 11px;
+  }
+  .outfit-grid .garment-text strong {
+    font-size: 13px;
+  }
+  .swap-piece {
+    right: 5px;
+  }
+  .city-label {
+    max-width: 5em;
+  }
+}
+@media (max-width: 880px) {
+  .main-links {
+    gap: 14px;
+  }
+  .masthead .logo {
+    gap: 6px;
+  }
+  .sky-toggle .city-label {
+    max-width: 70px;
+  }
+  .outfit-grid[data-count="5"] {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+  .hero h1 {
+    font-size: 40px;
+  }
+}
+@media (min-width: 701px) and (max-height: 850px) {
+  .masthead {
+    height: 64px;
+  }
+  .today-page {
+    padding-top: 16px;
+  }
+  .hero-content {
+    padding-block: clamp(18px, 3vh, 25px) 14px;
+  }
+  .hero-image {
+    object-position: 50% 6%;
+  }
+  .hero h1 {
+    font-size: clamp(38px, 3.6vw, 49px);
+    margin: 6px 0 14px;
+  }
+  .quick-prompts {
+    margin-top: 6px;
+  }
+  .outfit-section {
+    margin-top: 20px;
+  }
+  .outfit-grid .garment-photo {
+    height: clamp(152px, min(17vw, 25vh), 212px);
+  }
+  .look-footer {
+    margin-top: 12px;
+  }
+}
+@media (max-width: 700px) {
+  :root {
+    --page-inset: 16px;
+  }
+  .main-links {
+    display: none;
+  }
+  .masthead {
+    height: 64px;
+  }
+  .masthead .logo {
+    gap: 9px;
+  }
+  .masthead .logo-mark {
+    width: 34px;
+    height: 34px;
+  }
+  .masthead .logo strong {
+    font-size: 18px;
+  }
+  .dialog[open]:not(.dialog-wide) {
+    margin: auto auto 0;
+    width: 100%;
+    max-width: 100%;
+    border-radius: 22px 22px 0 0;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .page-heading:has(.wardrobe-actions) {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 14px;
+  }
+  .page-heading .wardrobe-actions {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    gap: 6px;
+  }
+  .page-heading .wardrobe-actions:has(:nth-child(3)) {
+    grid-template-columns: 1fr 1fr 1.45fr;
+  }
+  .wardrobe-controls .choice-row {
+    display: grid;
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+    gap: 5px;
+  }
+  .wardrobe-controls .choice {
+    padding-inline: 0;
+    font-size: 13px;
+  }
+  .preference-panel:not(.study-panel):has(.choice-row) {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .preference-panel > div:has(> h2) {
+    padding: 4px 0 0;
+  }
+  .preference-panel > button,
+  .preference-panel > .choice-row {
+    justify-self: start;
+  }
+  .preference-panel .choice-row {
+    width: 100%;
+    gap: 6px;
+  }
+  .preference-panel .choice {
+    flex: 1 0 auto;
+    padding-inline: 8px;
+    font-size: 13px;
+    min-height: 40px;
+  }
+  .preference-panel:has(.choice-row) > div:has(h2):not(:first-child) {
+    margin-top: 6px;
+  }
+  .preference-panel .location-name {
+    max-width: 48vw;
+  }
+  .preference-panel .preference-notes {
+    margin-top: 8px;
+  }
+  .wardrobe-grid .garment-card .wardrobe-fit {
+    white-space: nowrap;
+    gap: 3px;
+    padding-inline: 2px;
+  }
+  .wardrobe-grid .wardrobe-fit svg {
+    display: none;
+  }
+  .wardrobe-actions .button {
+    white-space: nowrap;
+  }
+  .page-heading h1 {
+    white-space: nowrap;
+  }
+  .secondary-page .page-heading {
+    margin-bottom: 17px;
+  }
+  .page-heading > .button {
+    flex-shrink: 0;
+  }
+
+  .today-page,
+  .secondary-page {
+    padding-block: 10px calc(88px + env(safe-area-inset-bottom, 0px));
+  }
+  .hero {
+    border-radius: 18px;
+  }
+  .hero-image {
+    width: 100%;
+    object-position: 62% 12%;
+  }
+  .hero:before {
+    background:
+      linear-gradient(90deg, #efe3d3f7 0%, #efe3d3bd 40%, #efe3d300 80%),
+      linear-gradient(0deg, #f2e5d4 0%, #f0e4d293 28%, transparent 56%);
+  }
+  .hero-content {
+    padding: 23px 18px 10px;
+    width: 100%;
+  }
+  .hero-date {
+    font-size: 11px;
+    gap: 6px;
+  }
+  .hero-date:before {
+    width: 16px;
+  }
+  .hero h1 {
+    font-size: clamp(30px, 8.1vw, 42px);
+    margin: 10px 0 30px;
+  }
+  .ask-box {
+    border-radius: 13px;
+    gap: 8px;
+    padding: 6px 6px 6px 12px;
+  }
+  .ask-box > svg {
+    width: 17px;
+    flex-shrink: 0;
+  }
+  .ask-box input {
+    font-size: 16px;
+  }
+  .ask-box input::placeholder {
+    font-size: 13px;
+  }
+  .ask-box button {
+    height: 38px;
+    width: 38px;
+    border-radius: 10px;
+  }
+  .quick-prompts {
+    justify-content: space-between;
+    gap: 4px;
+    margin-top: 6px;
+    max-width: 340px;
+  }
+  .quick-prompts button {
+    gap: 5px;
+    min-height: 42px;
+    font-size: 12px;
+  }
+  .quick-prompts svg {
+    width: 16px;
+    height: 16px;
+  }
+  .outfit-section {
+    margin-top: 18px;
+  }
+  .look-heading {
+    gap: 7px;
+  }
+  .look-heading h2 {
+    font-size: 20px;
+  }
+  .look-tools,
+  .fit-buttons {
+    gap: 6px;
+  }
+  .tool-link {
+    padding: 0 6px;
+    font-size: 12px;
+    gap: 4px;
+  }
+  .reshuffle {
+    padding: 0 9px;
+    min-height: 35px;
+  }
+  .scene-select {
+    font-size: 12px;
+    padding: 6px;
+    gap: 2px;
+  }
+  .reply-line {
+    display: block;
+    font-size: 13px;
+  }
+  .reply-line > svg {
+    display: none;
+  }
+
+  .reply-line > small {
+    margin-inline-start: 6px;
+  }
+  .consult-head:has(details) {
+    gap: 3px;
+  }
+  .consult-head:has(details) button,
+  .consult-head:has(details) summary {
+    font-size: 12px;
+  }
+  .consult-head:has(details) > div {
+    gap: 3px;
+  }
+  .consult-head:has(details) summary svg {
+    display: none;
+  }
+  .reply-line > small {
+    font-size: 11px;
+    display: inline-block;
+    max-width: 100%;
+  }
+
+  .outfit-reason {
+    margin: 6px 0 12px;
+  }
+  .outfit-grid,
+  .outfit-grid[data-count="3"],
+  .outfit-grid[data-count="5"] {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 11px;
+  }
+  .outfit-grid .garment-card {
+    border-radius: 12px;
+  }
+  .outfit-grid .garment-photo {
+    height: clamp(124px, 33vw, 182px);
+  }
+  .outfit-grid .garment-text {
+    padding: 8px 39px 9px 11px;
+    min-height: 57px;
+  }
+  .outfit-grid .garment-text small {
+    font-size: 11px;
+  }
+  .outfit-grid .photo-action {
+    top: 6px;
+    right: 6px;
+    width: 33px;
+    height: 33px;
+  }
+  .swap-piece {
+    width: 35px;
+    height: 35px;
+    bottom: 11px;
+    right: 4px;
+    background: transparent;
+  }
+  .look-footer {
+    gap: 6px;
+    margin-top: 12px;
+    flex-wrap: wrap;
+  }
+  .look-footer .button {
+    font-size: 12px;
+    gap: 4px;
+    padding-inline: 10px;
+    min-height: 42px;
+  }
+  .look-footer .look-tools {
+    gap: 0;
+  }
+  .fit-buttons {
+    margin-left: auto;
+  }
+  .day-tips summary {
+    padding: 13px 0;
+  }
+  .look-menu button {
+    font-size: 13px;
+    padding: 12px;
+    gap: 6px;
+  }
+  .mobile-nav {
+    padding-top: 6px;
+    background: #fffdf9f7;
+    box-shadow: 0 -2px 16px #2c191707;
+  }
+  .mobile-nav a {
+    font-size: 11px;
+    gap: 5px;
+    min-height: 48px;
+  }
+  .mobile-nav a[aria-current="page"] {
+    background: none;
+    color: var(--accent);
+  }
+
+  .wardrobe-actions .button {
+    font-size: 12px;
+    padding-inline: 9px;
+    gap: 4px;
+  }
+  .secondary-page {
+    padding-top: 22px;
+  }
+  .page-heading h1 {
+    font-size: 27px;
+  }
+}
+@media (max-width: 390px) {
+  :root {
+    --page-inset: 12px;
+  }
+  .look-heading .tool-link[aria-expanded] span,
+  .fit-buttons .button svg {
+    display: none;
+  }
+  .look-heading .tool-link[aria-expanded] {
+    width: 35px;
+    justify-content: center;
+  }
+  .hero-content {
+    padding-inline: 14px;
+  }
+  .wardrobe-actions:has(:nth-child(3)) .button svg {
+    display: none;
+  }
+  .sky-toggle {
+    gap: 4px;
+  }
+}
+@media (max-width: 350px) {
+  .hero h1 {
+    font-size: 26px;
+  }
+  .page-heading .wardrobe-actions .button {
+    padding-inline: 3px;
+  }
+  .quick-prompts button {
+    font-size: 11px;
+  }
+  .look-footer .tool-link {
+    font-size: 11px;
+  }
+  .look-footer .button {
+    padding-inline: 7px;
+  }
+  .sky-toggle .city-label {
+    max-width: 44px;
+  }
+  .masthead .logo {
+    gap: 5px;
+  }
+  .look-heading h2 {
+    font-size: 18px;
+  }
+}
+:is(
+    .scene-select,
+    .tool-link,
+    .prompt-list button,
+    .look-menu button,
+    .quick-prompts button,
+    .swap-piece,
+    .ask-box button,
+    .photo-action
+  ):active:not(:disabled) {
+  transform: scale(0.96);
+}
+@media (hover: hover) and (pointer: fine) {
+  .quick-prompts button:hover,
+  .main-links a:hover,
+  .sky-toggle:hover,
+  .prompt-list button:hover {
+    color: var(--accent);
+  }
+  .quick-prompts button:hover {
+    transform: translateY(-2px);
+  }
+  .look-menu button:hover:not(:disabled),
+  .tool-link:hover:not(:disabled),
+  .swap-piece:hover:not(:disabled) {
+    background: var(--accent-soft);
+    color: var(--accent);
+  }
+  .reshuffle:hover:not(:disabled) svg {
+    transform: rotate(45deg);
+  }
+  .swap-piece:hover:not(:disabled) svg {
+    transform: translateX(2px);
+  }
+  .ask-box button:hover:not(:disabled) {
+    background: var(--accent-strong);
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .hero-content {
+    animation: enter 300ms var(--ease) both;
+  }
+  .hero-image {
+    animation: reveal-photo 500ms var(--ease) both;
+  }
+  .day-tips[open] .quiet-panel,
+  .past,
+  .slot-picker,
+  .look-options,
+  .reply-line > span,
+  .filters button {
+    animation: enter 190ms var(--ease) both;
+  }
+  .outfit-grid .garment-card {
+    animation: piece-in 240ms var(--ease) backwards;
+  }
+  .outfit-grid .garment-card:nth-child(2) {
+    animation-delay: 30ms;
+  }
+  .outfit-grid .garment-card:nth-child(3) {
+    animation-delay: 60ms;
+  }
+  .outfit-grid .garment-card:nth-child(4) {
+    animation-delay: 90ms;
+  }
+  .outfit-grid .garment-card:nth-child(5) {
+    animation-delay: 120ms;
+  }
+  .photo-action-active svg,
+  .mobile-nav a[aria-current] svg,
+  .tool-link[aria-pressed="true"] svg {
+    animation: confirm-choice 240ms var(--ease);
+  }
+  .dialog[open]::backdrop {
+    animation: veil 200ms ease-out;
+  }
+  @media (max-width: 700px) {
+    .dialog[open]:not(.dialog-wide) {
+      animation: sheet-open 260ms var(--ease) both;
+    }
+  }
+}
+@keyframes reveal-photo {
+  from {
+    transform: scale(1.025);
+    opacity: 0.65;
+  }
+}
+@keyframes piece-in {
+  from {
+    transform: translateY(10px) scale(0.98);
+    opacity: 0;
+  }
+}
+@keyframes confirm-choice {
+  0% {
+    transform: scale(0.9);
+  }
+  45% {
+    transform: scale(1.15);
+  }
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes veil {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes sheet-open {
+  from {
+    transform: translateY(12%);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+  .ask-box:focus-within,
+  .garment-card:hover,
+  .garment-card:hover .garment-photo img,
+  .quick-prompts button:hover,
+  .swap-piece:hover:not(:disabled) svg,
+  .reshuffle:hover:not(:disabled) svg {
+    transform: none;
+  }
+}

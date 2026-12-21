@@ -27,7 +27,9 @@ export function ShopSearch({
   const [query, setQuery] = useState("");
   const [manual, setManual] = useState(false);
   const [userOpen, setUserOpen] = useState<boolean>();
-  const isOpen = userOpen ?? expanded;
+  const [closedFor,setClosedFor]=useState("");
+  const current=[category,request.kind,request.market,request.budget,request.fit, request.color].join("/");
+  const isOpen = userOpen===true || (expanded && closedFor!==current);
   const { terms, word, links } = shopDestinations(
     request,
     category,
@@ -37,7 +39,11 @@ export function ShopSearch({
   );
   const zara = links.find(({ market }) => market === "ZARA");
   const onlyZara = zara && links.length === 1;
-  const vip = links.some(({ market }) => market === "唯品会");
+  const sorted = [...links].sort(
+    (a, b) =>
+      Number(!["ZARA", "H&M"].includes(a.market)) -
+      Number(!["ZARA", "H&M"].includes(b.market)),
+  );
   if (!word || !links.length)
     return <p className="form-note">请先确认单品和筛选条件，再找同类款。</p>;
   async function copy() {
@@ -54,6 +60,7 @@ export function ShopSearch({
         onClick={(event) => {
           event.preventDefault();
           setUserOpen(!isOpen);
+          setClosedFor(isOpen?current:"");
         }}
       >
         <Search size={16} /> 精准搜索 <span>{onlyZara ? zara.name : word}</span>
@@ -98,11 +105,20 @@ export function ShopSearch({
           />
         )}
         <div className="search-stores">
-          {links.map(({ market: m, name, url }) => {
+          {sorted.map(({ market: m, name, url }) => {
             return (
               <div key={m}>
                 <a href={url} target="_blank" rel="noreferrer" onClick={track}>
-                  {m}搜索 <ArrowUpRight size={14} />
+                  <span>
+                    {m}搜索 <ArrowUpRight size={13} />
+                    <small>
+                      {["H&M", "ZARA"].includes(m)
+                        ? "品牌官网"
+                        : m === "拼多多"
+                          ? "建议用 App"
+                          : "可能需登录"}
+                    </small>
+                  </span>
                 </a>
                 <button
                   className="icon-button"
@@ -126,7 +142,7 @@ export function ShopSearch({
         </div>
         <small>
           {zara && !onlyZara && <>ZARA 仅搜「{zara.name}」。</>}
-          {vip && <>唯品会可能需要先登录。</>}
+          如果打不开，请复制关键词到购物 App 搜索。
           选好后，可把商品链接粘贴到「待购清单」。
         </small>
       </div>

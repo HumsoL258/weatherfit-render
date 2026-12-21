@@ -64,7 +64,7 @@ function Advice({
       {!compact && (
         <div className="purchase-product">
           <small>
-            {wish.market} · {wish.category}
+            {wish.unlinked ? "手动记录" : wish.market} · {wish.category}
           </small>
           <h3>{describe(wish)}</h3>
         </div>

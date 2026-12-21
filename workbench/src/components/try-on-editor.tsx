@@ -82,9 +82,11 @@ function ResolvedPurchase({
                 ? "广告 · 购买后衣境可能获得佣金"
                 : reference?.ad
                   ? "广告"
-                  : wish.market + " · 以商家页面为准"}
+                  : wish.unlinked
+                    ? "手动记录"
+                    : wish.market + " · 以商家页面为准"}
         </small>
-        {link && !missing && !loading && (
+        {link && (!missing || offer.canOpenSaved) && !loading && (
           <a
             className="text-button"
             href={link}

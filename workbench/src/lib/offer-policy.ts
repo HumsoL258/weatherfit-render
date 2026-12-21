@@ -156,6 +156,8 @@ export function offerPolicy(client: Terminal = "web", now = Date.now()) {
         .split(",")
         .map((s) => s.trim()),
     );
+    for (const id of [...suspended, ...reports])
+      if (/^(?:hm|zara|jd)-\d+$/.test(id)) blocked.add(id);
     for (const o of catalog.items) {
       const g = approved.get(o.id);
       if (

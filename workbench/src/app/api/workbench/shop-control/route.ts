@@ -1,5 +1,5 @@
 import { extraOffers, knownSourceId } from "@/lib/shop-sources";
-import { flagOffer, readShopBody } from "@/lib/shop-store";
+import { flagOffer, readShopBody, recentLiveId } from "@/lib/shop-store";
 import { offerStatus } from "@/lib/offer-policy";
 import catalog from "../../../../../shared/offers.json";
 
@@ -21,6 +21,8 @@ export function GET(req: Request) {
   return Response.json(
     {
       ...status,
+      liveDisabled: process.env.WEATHERFIT_LIVE_DISABLED === "1",
+      brandsDisabled: process.env.WEATHERFIT_BRANDS_DISABLED === "1",
       brands: extraOffers(client, status.enabled),
       disabled: !status.enabled,
       pilot,
@@ -35,7 +37,8 @@ export async function POST(req: Request) {
   if (
     row?.type !== "report" ||
     (!catalog.items.some((o) => o.id === row.product) &&
-      !knownSourceId(row.product))
+      !knownSourceId(row.product) &&
+      !recentLiveId(row.product))
   )
     return Response.json({ error: "暂无法提交，请稍后重试" }, { status: 400 });
   flagOffer(row.product);

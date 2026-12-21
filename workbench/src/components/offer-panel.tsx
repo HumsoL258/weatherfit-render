@@ -1,10 +1,23 @@
 "use client";
 
 import "./offers.css";
+import { liveCommand } from "@/lib/live-query";
+import { useLiveProducts } from "./use-live-products";
+import { Globe } from "lucide-react";
+import { ProductSketch } from "./product-sketch";
 import { canFit } from "@/lib/wish-fitting";
-import { useState, useEffect } from "react";
+import {
+  useState,
+  useEffect,
+  useRef,
+  useImperativeHandle,
+  type Ref,
+} from "react";
 import type { Tracker, Control, Study } from "./shop-study";
-import { sameProduct } from "@/lib/product-key";
+import { productDestination, productKey, sameProduct } from "@/lib/product-key";
+import { outfitKey } from "@/lib/shop-planner";
+import { ChatTurn } from "./chat-turn";
+import { ArrowUp, ChevronLeft, RefreshCw, Sparkles } from "lucide-react";
 import { ShopSearch } from "./shop-search";
 import { ProductPhoto, ProductNumber } from "./ui";
 import { useQuotes } from "./use-quotes";
@@ -34,8 +47,24 @@ import {
   type ShopRequest,
 } from "@/lib/shopping";
 
+export const batchCommand =
+  /^(换一批|再来一批|刷新|换一组|更多商品|看看别的)[。！!？?]?$/;
+export type OfferActions = {
+  more: () => void;
+  live: () => void;
+  summary?: string;
+};
+const money = (price: number) =>
+  "¥" + (Number.isInteger(price) ? price : price.toFixed(2));
+
 interface Props {
   request: ShopRequest;
+  actions: Ref<OfferActions>;
+  onDescribe: (message: string) => void;
+  submitted: number;
+  planning: boolean;
+  stopPlanning: () => void;
+  refreshSources: () => void;
   control?: Control;
   track: Tracker;
   origin?: Study;
@@ -59,7 +88,13 @@ interface Props {
   notice: (s: string) => void;
 }
 export function OfferPanel({
-  request: r,
+  request: request,
+  actions,
+  onDescribe,
+  submitted,
+  planning,
+  stopPlanning,
+  refreshSources,
   control,
   track,
   origin,
@@ -75,37 +110,148 @@ export function OfferPanel({
   wishes,
   pins,
   gap,
-  notes,
+  notes: savedNotes,
   save,
   advise,
   saveOriginal,
   dismiss,
   notice,
 }: Props) {
+  const base = outfitKey(outfit);
+  const brief = request.brief?.base === base ? request.brief : undefined;
+  const r = { ...request, brief };
+  const notes = brief ? brief.message + " " + savedNotes : savedNotes;
   const category = offerCategory(r, gap);
-  const locked = outfit.items.some(
+  const [question, setQuestion] = useState("");
+  const clicked = useRef<HTMLButtonElement | null>(null);
+  const preview = useRef<HTMLDivElement | null>(null);
+  const [batch, setBatch] = useState<{ key: string; history: string[][] }>();
+  const pinned = outfit.items.some(
     (g) => g.category === category && pins.includes(g.id),
   );
+  const locked = pinned && !(r.direct && r.kind);
+  const automatic = !r.open;
+  const needsLicense = automatic || origin?.group === "B";
+  const searchOnly = origin?.group === "A" || control?.disabled;
+  const waiting = !control;
+  const canSearch =
+    !!control &&
+    !control.liveDisabled &&
+    !needsLicense &&
+    !searchOnly &&
+    !locked &&
+    !r.blocked &&
+    !r.strict &&
+    r.budget !== 0;
+  const live = useLiveProducts(r, category, submitted, canSearch);
+  const online = live.data?.status === "ok" ? live.data : undefined;
+  const [liveBatch, setLiveBatch] = useState<typeof batch>();
+  const batchKey = JSON.stringify([
+    online?.checked,
+    base,
+    category,
+    pins,
+    r,
+    notes,
+    origin?.group,
+    control?.disabled,
+  ]);
+  const pages = online ? liveBatch : batch;
+  const history = pages?.key === batchKey ? pages.history : [];
+  const seen = new Set(history.flat());
+  const unseen = (o: Offer) => !seen.has(productKey(productUrl(o)));
+  const moveTo = (
+    node: HTMLElement | null,
+    block: ScrollLogicalPosition = "start",
+  ) => {
+    node?.scrollIntoView({
+      block,
+      behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        ? "instant"
+        : "smooth",
+    });
+  };
+  function clearTrial() {
+    setTrial("");
+    setChoice(0);
+    selectColor("");
+    setReporting("");
+  }
+  function refresh() {
+    clearTrial();
+    refreshSources();
+    retry();
+    notice("已请求重新核对商品来源");
+  }
+  function resetPage() {
+    clearTrial();
+    setBatch(undefined);
+    setLiveBatch(undefined);
+  }
+  function searchLive() {
+    if (!canSearch) {
+      notice(
+        waiting
+          ? "正在读取商品来源，请稍后再试"
+          : "当前条件暂不能实时搜索，请检查筛选或换个平台",
+      );
+      return;
+    }
+    if (live.loading) return;
+    clearTrial();
+    setLiveBatch(undefined);
+    live.select(true);
+  }
+  function submit(message: string) {
+    if (!message.trim()) return;
+    if (liveCommand.test(message.trim())) {
+      searchLive();
+      setQuestion("");
+      return;
+    }
+    if (batchCommand.test(message.trim())) {
+      if (live.loading) {
+        notice("正在联网查款，请稍等");
+        return;
+      }
+      if (!waiting && !loading && more && offers.length) turnPage(1);
+      else
+        notice(
+          loading || waiting
+            ? "正在挑选，请稍等"
+            : "这些条件下已没有更多款式，可调整筛选",
+        );
+      setQuestion("");
+      return;
+    }
+    resetPage();
+    onDescribe(message.trim());
+    setQuestion("");
+  }
   const [trial, setTrial] = useState("");
 
   const set = (patch: Partial<ShopRequest>) => {
+    live.select(false);
     if (
       (patch.category && r.kind === "其他单品") ||
       (patch.budget !== undefined && r.strictReason?.includes("预算"))
     )
       patch = { ...patch, strict: false, strictReason: "" };
-    change({ ...r, ...patch });
-    setTrial("");
+    if (planning) stopPlanning();
+    const resetBrief =
+      patch.category !== undefined ||
+      patch.kind !== undefined ||
+      patch.fit !== undefined ||
+      patch.color !== undefined ||
+      patch.avoid !== undefined;
+    change({ ...r, ...patch, brief: resetBrief ? undefined : brief });
+    resetPage();
   };
   const [choice, setChoice] = useState(0);
   const [reporting, setReporting] = useState("");
   const [reported, setReported] = useState<string[]>([]);
-  const automatic = !r.open;
-  const needsLicense = automatic || origin?.group === "B";
-  const searchOnly = origin?.group === "A" || control?.disabled;
-  const waiting = !control;
   const ranked =
-    locked || searchOnly || waiting
+    online || live.loading || locked || searchOnly || waiting
       ? []
       : rankOffers(r, category, outfit, owned, notes, pins)
           .filter(
@@ -120,10 +266,12 @@ export function OfferPanel({
               (control?.approved.includes(o.id) &&
                 trialLooks(outfit, category, pins, o).length > 0),
           )
-          .slice(0, 6);
-  const { rows, loading, retry } = useQuotes(
+          .filter(unseen);
+  const { rows, loading, retry, checked, failed } = useQuotes(
     ranked.map((o) => o.id),
     needsLicense,
+    r.budget,
+    3,
   );
   const over = rows.filter((q) => q.price > (r.budget ?? Infinity));
   const jdCandidates = ranked.flatMap((o) => {
@@ -149,8 +297,12 @@ export function OfferPanel({
     r.strict ||
     !r.open
       ? []
-      : (control?.brands ?? []).filter(
+      : (online?.items ?? control?.brands ?? []).filter(
           (p) =>
+            !(
+              control?.brandsDisabled &&
+              (p.market === "H&M" || p.market === "ZARA")
+            ) &&
             !skipped.includes(p.id) &&
             !reported.includes(p.id) &&
             !control?.blocked.includes(p.id),
@@ -162,7 +314,7 @@ export function OfferPanel({
     owned,
     notes,
     pins,
-    extras.map(toOffer),
+    extras.map(toOffer).filter(unseen),
   ).flatMap((o) => {
     const item = extras.find((x) => x.id === o.id);
     if (!item || item.price > (r.budget ?? Infinity)) return [];
@@ -170,35 +322,67 @@ export function OfferPanel({
       {
         ...o,
         ...item,
+        images: online && !control?.publicImages ? [] : o.images,
         source: item.id.startsWith("partner-")
           ? ("licensed" as const)
           : ("public" as const),
       },
     ];
   });
+  // Start with merchant pages that visitors can open without an account.
+  const catalogIds = new Set(control?.brands?.map((o) => o.id));
+  const exactColor = (o: Offer) =>
+    !!r.color && (o.color === r.color || o.color === r.color + "色");
   const candidates: (Offer & Quote)[] = [
-    ...jdCandidates.slice(0, 2),
     ...other.slice(0, 1),
-    ...jdCandidates.slice(2),
+    ...jdCandidates.slice(0, 1),
     ...other.slice(1),
-  ];
-  // Give an alternative merchant one visible slot without displacing the first choice.
+    ...jdCandidates.slice(1),
+  ].sort(
+    (a, b) =>
+      (online
+        ? Number(catalogIds.has(a.id)) - Number(catalogIds.has(b.id))
+        : 0) ||
+      Number(!!b.images.length) - Number(!!a.images.length) ||
+      (online ? Number(exactColor(b)) - Number(exactColor(a)) : 0),
+  );
+  // Prefer variety, then fill spare slots without ever repeating a product.
   const offers: typeof candidates = [];
-  for (const o of candidates) {
-    if (offers.length === 3) break;
-    if (
-      offers.some(
-        (prev) =>
-          prev.kind === o.kind &&
-          prev.fit === o.fit &&
-          prev.color === o.color &&
-          Math.abs(prev.price - o.price) < 10,
+  for (const diverse of [true, false]) {
+    for (const o of candidates) {
+      if (offers.length === 3) break;
+      if (
+        offers.some(
+          (prev) =>
+            sameProduct(productUrl(prev), productUrl(o)) ||
+            (diverse &&
+              prev.kind === o.kind &&
+              prev.fit === o.fit &&
+              (online && r.color
+                ? prev.market === o.market
+                : prev.color === o.color)),
+        )
       )
-    )
-      continue;
-    offers.push(o);
+        continue;
+      offers.push(o);
+    }
+  }
+  const keys = offers.map((o) => productKey(productUrl(o)));
+  const more =
+    (!failed && ranked.some((o) => !checked.includes(o.id))) ||
+    candidates.some((o) => !keys.includes(productKey(productUrl(o))));
+  function turnPage(direction: number) {
+    clearTrial();
+    if (planning) stopPlanning();
+    const next = direction > 0 ? [...history, keys] : history.slice(0, -1);
+    (online ? setLiveBatch : setBatch)({ key: batchKey, history: next });
   }
   const selected = offers.find((o) => o.id === trial);
+  useEffect(() => {
+    setTrial("");
+    setChoice(0);
+    setReporting("");
+  }, [batchKey]);
   const old = outfit.items.find((o) => o.category === category);
   const combinations = selected
     ? trialLooks(outfit, category, pins, selected)
@@ -231,6 +415,7 @@ export function OfferPanel({
       image: o.images[0],
       market: o.market ?? "京东",
       externalId: o.url ? o.id : undefined,
+      live: online ? true : undefined,
       price: o.price,
       color: o.color,
       checked: o.checked,
@@ -254,7 +439,8 @@ export function OfferPanel({
     save(wish, fit);
   }
   useEffect(() => {
-    if (waiting || loading || locked || origin?.group === "A") return;
+    if (waiting || loading || locked || planning || origin?.group === "A")
+      return;
     if (offers.length) track("show", "", offers.length);
     else
       track(
@@ -273,11 +459,12 @@ export function OfferPanel({
       );
   }, [
     waiting,
+    planning,
     loading,
     locked,
     origin?.session,
     offers.length,
-    trial,
+    history.length,
     searchOnly,
     r.strict,
     over.length,
@@ -299,31 +486,31 @@ export function OfferPanel({
       notice("本次已隐藏，反馈未送达，可稍后重试");
     }
   }
-  const fallback = !r.market && other.length > 0 && !jdCandidates.length;
+  const fallback =
+    !r.market && other.length > 0 && !jdCandidates.length && ranked.length > 0;
   const brandNames = [...new Set(other.map((o) => o.market))];
-  return (
-    <section className="shopping-strip offers" aria-label="衣橱加一件">
-      <div className="section-heading">
-        <div>
-          <h2>衣橱加一件</h2>
-          <p>
-            {old
-              ? "换下" + old.name + "，其余单品保留"
-              : "在这套里加一件" + category}{" "}
-            · 原搭配新增花费 ¥0
-          </p>
-        </div>
-        <button
-          className="icon-button"
-          aria-label="关闭购物建议"
-          onClick={() => {
-            track("dismiss");
-            dismiss();
-          }}
-        >
-          <X size={18} />
-        </button>
-      </div>
+  const sourceMarkets = [
+    ...new Set(
+      [...(online?.items ?? []), ...(control?.brands ?? [])]
+        .filter(
+          (p) => p.category === category && !control?.blocked.includes(p.id),
+        )
+        .map((p) => p.market),
+    ),
+  ];
+  const availableMarkets = searchOnly
+    ? []
+    : [
+        ...sourceMarkets.filter((m) => m !== "京东"),
+        ...(category === "配饰" && !sourceMarkets.includes("京东")
+          ? []
+          : ["京东" as const]),
+      ];
+  const searchMarkets = allMarkets.filter((m) => !availableMarkets.includes(m));
+  const responding = !!(r.direct || brief);
+  const filters = (
+    <div className="offer-customize">
+      {responding && <h3>调整筛选</h3>}
       <div className="offer-filters">
         <label>
           单品
@@ -358,6 +545,7 @@ export function OfferPanel({
         <label>
           购物平台
           <select
+            aria-label="购物平台"
             value={r.market ?? ""}
             onChange={(e) =>
               set({
@@ -367,11 +555,23 @@ export function OfferPanel({
             }
           >
             <option value="">自动选择</option>
-            {allMarkets.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
+            <optgroup label="站内可选款">
+              {availableMarkets.map((m) => (
+                <option key={m} value={m}>
+                  {m}
+                  {m === "京东" ? " · 可搜编号" : ""}
+                </option>
+              ))}
+            </optgroup>
+            {!!searchMarkets.length && (
+              <optgroup label="去平台搜索">
+                {searchMarkets.map((m) => (
+                  <option key={m} value={m}>
+                    {m} · 搜索
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
         </label>
         <label>
@@ -462,13 +662,15 @@ export function OfferPanel({
         </p>
       )}
       {!waiting && !loading && !r.market && !!other.length && (
-        <div className="source-switch">
+        <div className="source-switch" data-fallback={fallback}>
           <span>
             {fallback
               ? r.skipMarket
                 ? "已切换商品来源"
                 : "京东暂无合适报价，已切换来源"
-              : "其他渠道也有符合条件的款式"}
+              : online
+                ? "按平台查看"
+                : "按品牌查看"}
           </span>
           {brandNames.map((m) => (
             <button
@@ -481,66 +683,310 @@ export function OfferPanel({
           ))}
         </div>
       )}
-      {inList && (
+    </div>
+  );
+  const label =
+    (r.fit ? r.fit + "款" : "") +
+    (r.color ? r.color + "色" : "") +
+    (r.kind === "针织衫" && /毛衣/.test(r.direct || brief?.message || "")
+      ? "毛衣"
+      : r.kind || category);
+  const prices = offers.map((o) => o.price);
+  const low = Math.min(...prices),
+    high = Math.max(...prices);
+  const range = low === high ? money(low) : money(low) + "–" + money(high);
+  const pendingOffers = waiting || loading || live.loading;
+  const liveCount = online ? seen.size + candidates.length : 0;
+  const intro = locked
+    ? "已锁定这件单品，请先解锁或改选其他类别。"
+    : online && offers.length
+      ? "联网找到 " + liveCount + " 款" + label + "，这批参考价 " + range + "。"
+      : offers.length
+        ? (live.data ? "目录里找到 " : "找到 ") +
+          offers.length +
+          " 款" +
+          label +
+          "，参考价 " +
+          range +
+          "。"
+        : r.strict
+          ? (r.strictReason || "指定条件还需要核实") +
+            "，暂时无法推荐具体商品。"
+          : searchOnly
+            ? "现在只能提供平台搜索链接，你可以直接搜索" + label + "。"
+            : failed
+              ? "暂时无法核对" + label + "的报价，可以重试或去平台搜索。"
+              : history.length
+                ? "这批没有更多符合条件的" + label + "了，可以回看上一批。"
+                : "暂时没有找到" +
+                  (r.market ? r.market + "上" : "") +
+                  (r.budget !== undefined
+                    ? "¥" + r.budget + " 以内的"
+                    : "符合条件的") +
+                  label +
+                  "。可以调整筛选，或直接去平台搜索。";
+  const search = !locked && (
+    <ShopSearch
+      request={r}
+      category={category}
+      outfit={brief ? { ...outfit, occasion: brief.plan.occasion } : outfit}
+      notes={notes}
+      save={save}
+      notice={notice}
+      track={() => track("search")}
+      expanded={!pendingOffers && !offers.length}
+    />
+  );
+  useImperativeHandle(actions, () => ({
+    more: () => submit("换一批"),
+    live: searchLive,
+    summary: r.direct
+      ? pendingOffers
+        ? "商品查询已中断。"
+        : intro
+      : undefined,
+  }));
+  return (
+    <section
+      className="shopping-strip offers"
+      aria-label={r.direct ? "商品推荐" : "衣橱加一件"}
+      data-direct={!!r.direct}
+      data-source={online ? "live" : "catalog"}
+    >
+      <div className="section-heading">
+        <div>
+          <h2>{r.direct ? "商品推荐" : "衣橱加一件"}</h2>
+          {!responding && (
+            <p>
+              {old ? "试搭时替换" + old.name : "为这套搭配挑一件" + category}
+            </p>
+          )}
+        </div>
+        <button
+          className="icon-button"
+          aria-label="关闭购物建议"
+          onClick={() => {
+            track("dismiss");
+            dismiss();
+          }}
+        >
+          <X size={18} />
+        </button>
+      </div>
+      {!r.direct && !outfit.items.length && (
         <p className="offer-note">
-          待购里已有「{inList.name}」　
-          <button
-            className="text-button"
-            onClick={() =>
-              compare({
-                ...inList,
-                image: inList.image?.startsWith("data:")
-                  ? inList.image
-                  : offers.find((o) => sameProduct(inList.url, productUrl(o)))
-                      ?.images[0],
-              })
-            }
-          >
-            继续上次的比较
-          </button>
+          还没有可搭配的衣物。可以先选商品，把自己的衣服加入衣橱后再试搭。
         </p>
       )}
-      {similar && (
-        <p className="offer-note">
-          「{similar.name}」与{active.name}的
-          {similar.name.includes(active.kind) ? "款式" : "颜色"}相近。　
-          <button
-            className="text-button"
-            onClick={() => {
-              track("similar", active.id);
-              reuse(similar);
+      <div className="shopping-assistant">
+        {!r.direct && (
+          <form
+            className="shopping-prompt"
+            onSubmit={(event) => {
+              event.preventDefault();
+              if (window.matchMedia("(pointer: coarse)").matches)
+                event.currentTarget.querySelector("input")?.blur();
+              submit(question);
             }}
           >
-            用这件试搭 · ¥0
+            <Sparkles size={18} />
+            <input
+              aria-label="描述加一件的穿搭需求"
+              maxLength={500}
+              value={question}
+              onChange={(event) => setQuestion(event.target.value)}
+              placeholder={
+                brief
+                  ? "继续补充，比如预算改成 200 元"
+                  : "想去哪儿，想加一件什么？"
+              }
+              enterKeyHint="send"
+            />
+            <button
+              type="submit"
+              className="button primary"
+              disabled={!question.trim()}
+              aria-label="推荐搭配"
+            >
+              <span>推荐搭配</span>
+              <ArrowUp size={17} />
+            </button>
+          </form>
+        )}
+        {r.direct ? (
+          <div className="shopping-plan">
+            <ChatTurn
+              key={submitted || r.direct}
+              submitted={submitted}
+              question={r.direct}
+              thinking={pendingOffers}
+              source="商品推荐"
+              answer={intro}
+            />
+          </div>
+        ) : brief ? (
+          <div className="shopping-plan">
+            <ChatTurn
+              key={submitted || brief.message}
+              submitted={submitted}
+              question={brief.message}
+              thinking={(!online && planning) || live.loading}
+              stop={live.loading ? () => live.select(false) : stopPlanning}
+              source={
+                online
+                  ? "实时商品搜索"
+                  : brief.source === "shuai"
+                    ? "AI 搭配建议"
+                    : "本地搭配建议"
+              }
+              answer={online ? intro : brief.plan.reason + " " + brief.plan.tip}
+            />
+          </div>
+        ) : (
+          <div className="shop-prompts">
+            {[
+              "通勤外套，300 元内",
+              "约会想穿得温柔些",
+              "周末出游，想找双鞋",
+            ].map((label) => (
+              <button key={label} onClick={() => submit(label)}>
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+        {!responding && (
+          <small>AI 仅参考本次需求、单品标签与天气，不上传照片。</small>
+        )}
+      </div>
+      {!responding && filters}
+      {canSearch && (
+        <div className="live-search" data-active={live.active}>
+          <span role="status">
+            {live.loading ? (
+              "正在联网核对商品…"
+            ) : online ? (
+              <>
+                <strong>联网结果</strong> ·{" "}
+                {new Date(online.checked).toLocaleTimeString("zh-CN", {
+                  hour: "2-digit",
+                  minute: "2-digit",
+                })}{" "}
+                核实 ·{" "}
+                {[...new Set(online.items.map((o) => o.market))].join("、")}{" "}
+                {online.message}
+              </>
+            ) : live.data ? (
+              live.data.message + (offers.length ? " 下方为目录推荐。" : "")
+            ) : (
+              "当前为目录推荐"
+            )}
+          </span>
+          {live.data && (
+            <button className="text-button" onClick={() => live.select(false)}>
+              返回目录
+            </button>
+          )}
+          {live.loading ? (
+            <button className="text-button" onClick={() => live.select(false)}>
+              取消搜索
+            </button>
+          ) : (
+            <button className="button secondary" onClick={searchLive}>
+              <Globe size={15} />
+              {live.active ? "重新搜索" : "实时搜索"}
+            </button>
+          )}
+        </div>
+      )}
+      {!live.loading &&
+        !locked &&
+        !searchOnly &&
+        !r.strict &&
+        (!r.market || availableMarkets.includes(r.market)) && (
+          <div className="batch-controls">
+            <span role="status">
+              {waiting || loading
+                ? "正在选款"
+                : offers.length
+                  ? "第 " +
+                    (history.length + 1) +
+                    " 批 · " +
+                    offers.length +
+                    " 款" +
+                    (!more ? " · 已看完" : "")
+                  : history.length
+                    ? "已看完当前条件下的款式"
+                    : "暂无匹配商品"}
+            </span>
+            {history.length > 0 && (
+              <button className="text-button" onClick={() => turnPage(-1)}>
+                <ChevronLeft size={15} />
+                上一批
+              </button>
+            )}
+            {!more && !loading && !waiting && history.length === 0 ? (
+              online ? null : (
+                <button className="button secondary" onClick={refresh}>
+                  <RefreshCw size={15} />
+                  刷新来源
+                </button>
+              )
+            ) : offers.length > 0 && !more && !loading && history.length > 0 ? (
+              <button className="button secondary" onClick={resetPage}>
+                回到第一批
+              </button>
+            ) : (
+              <button
+                className="button secondary"
+                title="刷新商品推荐"
+                onClick={() => turnPage(1)}
+                disabled={loading || waiting || !more || !offers.length}
+              >
+                <RefreshCw size={15} className={loading ? "spin" : ""} />
+                换一批
+              </button>
+            )}
+          </div>
+        )}
+      {failed && offers.length > 0 && (
+        <p className="offer-note">
+          部分报价暂时无法核对，先看其他来源。
+          <button className="text-button" onClick={retry}>
+            重新核对
           </button>
         </p>
       )}
-      {!loading && over.length > 0 && (
-        <p className="offer-note">
-          已排除 {over.length} 款参考价超过 ¥{r.budget} 的商品。
-        </p>
-      )}
-      {loading || waiting ? (
-        <p role="status">正在核对商品和参考价…</p>
+      {pendingOffers ? (
+        r.direct ? null : (
+          <p role="status">正在核对商品和参考价…</p>
+        )
       ) : offers.length === 0 ? (
-        <p role="status">
-          {locked
-            ? "已锁定这件单品，请先解锁或改选其他类别。"
-            : searchOnly
-              ? "可按已有搭配去平台搜索，也可以直接保存原方案。"
-              : r.strict
-                ? (r.strictReason || "无法确认指定规格、属性或到货条件") +
-                  "，暂不推荐。"
-                : "暂时没有符合条件的商品直链。可调整筛选，或到平台自行搜索。"}
-          {!locked && ranked.length > 0 && (
-            <button className="text-button" onClick={retry}>
-              重新核对
-            </button>
-          )}
-        </p>
+        r.direct ? null : (
+          <p role="status">
+            {locked
+              ? "已锁定这件单品，请先解锁或改选其他类别。"
+              : searchOnly
+                ? "可按已有搭配去平台搜索，也可以直接保存原方案。"
+                : failed
+                  ? "暂时连不上报价服务。可重新核对或复制搜索词。"
+                  : r.market && searchMarkets.includes(r.market) && !r.strict
+                    ? r.market +
+                      " 目前仅支持站外搜索。可复制关键词，或切回自动选择查看其他来源。"
+                    : r.strict
+                      ? (r.strictReason || "无法确认指定规格、属性或到货条件") +
+                        "，暂不推荐。"
+                      : "当前没有可核对的商品。可调整条件，或用下方关键词去平台搜索。"}
+            {!locked && history.length > 0 && ranked.length > 0 && (
+              <button className="text-button" onClick={retry}>
+                重新核对
+              </button>
+            )}
+          </p>
+        )
       ) : (
         <>
-          <div className="offer-cards">
+          <div className="offer-cards" key={batchKey + history.length}>
             {offers.map((o) => {
               const url = productUrl(o);
               const saved = wishes.some((w) => sameProduct(w.url, url));
@@ -563,25 +1009,27 @@ export function OfferPanel({
                       <X size={14} />
                     </button>
                   </div>
-                  {o.images.length > 0 && (
-                    <ProductPhoto name={o.name} images={o.images} />
-                  )}
-                  {o.url && (
-                    <a
-                      href={url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="brand-product"
-                      onClick={() => track("open", o.id)}
-                    >
-                      <span>{o.market}</span>
-                      <b>
-                        {o.color} · {o.kind}
-                      </b>
-                      <small>
-                        前往原店查看商品图 <ArrowUpRight size={14} />
-                      </small>
-                    </a>
+                  {(o.images.length > 0 || o.url) && (
+                    <ProductPhoto
+                      name={o.name}
+                      images={o.images}
+                      fallback={
+                        o.url ? (
+                          <a
+                            href={productDestination(url)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="brand-product"
+                            onClick={() => track("open", o.id)}
+                          >
+                            <ProductSketch item={o} />
+                            <small>
+                              款式示意 · 查看原图 <ArrowUpRight size={14} />
+                            </small>
+                          </a>
+                        ) : undefined
+                      }
+                    />
                   )}
                   {(o.ad || o.commission) && (
                     <strong className="ad-label">
@@ -592,9 +1040,102 @@ export function OfferPanel({
                     </strong>
                   )}
                   <h3>{o.name}</h3>
-                  <p>{offerReason(o)}</p>
+                  <p className="product-summary">
+                    {o.url &&
+                    o.variant &&
+                    !o.variant.includes("规格请在店内核对")
+                      ? o.variant
+                      : o.shop}
+                  </p>
+                  <div className="product-main">
+                    <div className="offer-price">
+                      {money(o.price)}{" "}
+                      <small>
+                        {o.snapshot ? "离线记录" : "参考价"} ·{" "}
+                        {online
+                          ? new Date(o.checked).toLocaleTimeString("zh-CN", {
+                              hour: "2-digit",
+                              minute: "2-digit",
+                            })
+                          : new Date(o.checked).toLocaleDateString("zh-CN")}
+                      </small>
+                    </div>
+                    <div className="offer-line product-visit">
+                      <a
+                        className="text-button"
+                        target="_blank"
+                        rel="noreferrer"
+                        href={productDestination(url)}
+                        onClick={() => track("open", o.id)}
+                      >
+                        {o.url ? "去" + o.market + "看商品" : "去京东看商品"}{" "}
+                        <ArrowUpRight size={15} />
+                      </a>
+                      <button
+                        className="icon-button"
+                        title="复制商品链接"
+                        aria-label={"复制链接 " + o.name}
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(
+                              productDestination(url),
+                            );
+                            notice("商品链接已复制");
+                          } catch {
+                            notice("请长按商品链接复制");
+                          }
+                        }}
+                      >
+                        <Copy size={15} />
+                      </button>
+                    </div>
+                  </div>
+                  <div className="product-actions">
+                    <button
+                      className="choice"
+                      disabled={pinned}
+                      aria-pressed={o.id === trial}
+                      aria-label={
+                        o.id === trial ? "收起试搭" : "用我的衣服试搭"
+                      }
+                      onClick={(event) => {
+                        if (planning) stopPlanning();
+                        clicked.current = event.currentTarget;
+                        setChoice(0);
+                        selectColor(o.id === trial ? "" : o.color);
+                        if (o.id !== trial) track("trial", o.id);
+                        setTrial(o.id === trial ? "" : o.id);
+                        if (o.id !== trial)
+                          requestAnimationFrame(() => {
+                            const box =
+                              preview.current?.getBoundingClientRect();
+                            if (
+                              box &&
+                              (box.top < 0 ||
+                                box.bottom > window.innerHeight - 70)
+                            )
+                              moveTo(preview.current, "center");
+                          });
+                      }}
+                    >
+                      {pinned
+                        ? "解锁" + category + "后可试搭"
+                        : o.id === trial
+                          ? "收起试搭"
+                          : "用我的衣服试搭"}
+                    </button>
+                    <button
+                      className="button secondary"
+                      disabled={saved}
+                      onClick={() => keep(o)}
+                    >
+                      {saved ? <Check size={16} /> : <ShoppingBag size={16} />}
+                      {saved ? "已存入待购" : "存入待购"}
+                    </button>
+                  </div>
                   <details className="offer-facts">
                     <summary>店铺、规格与配送</summary>
+                    <p>{offerReason(o)}</p>
                     <p>店铺　{o.shop || "请在商品页确认"}</p>
                     <p>
                       规格　
@@ -644,64 +1185,6 @@ export function OfferPanel({
                       </button>
                     )}
                   </details>
-                  <div className="offer-price">
-                    ¥{o.price}{" "}
-                    <small>
-                      {o.snapshot ? "离线记录" : "参考价"} ·{" "}
-                      {new Date(o.checked).toLocaleDateString("zh-CN")}
-                    </small>
-                  </div>
-                  <button
-                    className="choice"
-                    aria-pressed={o.id === trial}
-                    onClick={() => {
-                      setChoice(0);
-                      selectColor(o.id === trial ? "" : o.color);
-                      if (o.id !== trial) track("trial", o.id);
-                      setTrial(o.id === trial ? "" : o.id);
-                      if (o.id !== trial && window.innerWidth < 680)
-                        requestAnimationFrame(() =>
-                          document
-                            .querySelector(".offer-preview")
-                            ?.scrollIntoView({
-                              block: "center",
-                              behavior: window.matchMedia(
-                                "(prefers-reduced-motion: reduce)",
-                              ).matches
-                                ? "instant"
-                                : "smooth",
-                            }),
-                        );
-                    }}
-                  >
-                    {o.id === trial ? "收起试搭" : "用我的衣服试搭"}
-                  </button>
-                  <div className="offer-line">
-                    <a
-                      className="text-button"
-                      target="_blank"
-                      rel="noreferrer"
-                      href={url}
-                      onClick={() => track("open", o.id)}
-                    >
-                      去{o.market ?? "京东"}看商品 <ArrowUpRight size={15} />
-                    </a>
-                    <button
-                      className="icon-button"
-                      title="复制商品链接"
-                      aria-label={"复制链接 " + o.name}
-                      onClick={async () => {
-                        try {
-                          await navigator.clipboard.writeText(url);
-                          notice("商品链接已复制");
-                        } catch {
-                          notice("请长按商品链接复制");
-                        }
-                      }}
-                    >
-                      <Copy size={15} />
-                    </button>
-                  </div>
                   {o.url ? (
                     <div className="product-number">
                       <button
@@ -728,14 +1211,6 @@ export function OfferPanel({
                       variant={o.variant}
                     />
                   )}
-                  <button
-                    className="button primary"
-                    disabled={saved}
-                    onClick={() => keep(o)}
-                  >
-                    {saved ? <Check size={16} /> : <ShoppingBag size={16} />}
-                    {saved ? "已存入待购" : "存入待购"}
-                  </button>
                   <div className="offer-fit-links">
                     {canFit(category) && (
                       <button
@@ -759,18 +1234,17 @@ export function OfferPanel({
             })}
           </div>
           {selected && (
-            <div className="offer-preview" aria-live="polite">
+            <div className="offer-preview" ref={preview} aria-live="polite">
               <button
                 className="text-button back-to-cards"
-                onClick={() =>
-                  document
-                    .querySelector(".offer-cards")
-                    ?.scrollIntoView({ block: "start" })
-                }
+                onClick={() => {
+                  clicked.current?.focus({ preventScroll: true });
+                  moveTo(clicked.current, "center");
+                }}
               >
                 返回对比其他商品 ↑
               </button>
-              <div className="preview-rail">
+              <div className="preview-rail" key={selected.id + "-" + choice}>
                 {group?.map((g) => (
                   <div key={g.id}>
                     {g.image && (
@@ -788,7 +1262,13 @@ export function OfferPanel({
                       compact
                     />
                   )}
-                  <small>待选 · {selected.name}</small>
+                  {selected.url && !selected.images.length && (
+                    <ProductSketch item={selected} />
+                  )}
+                  <small>
+                    待选 · {selected.name}
+                    {selected.url && !selected.images.length ? "（示意）" : ""}
+                  </small>
                 </div>
               </div>
               <h3>
@@ -860,9 +1340,61 @@ export function OfferPanel({
           </small>
         </>
       )}
+      {search}
+      {r.direct && brief && !!offers.length && (
+        <details className="product-styling">
+          <summary>
+            {brief.source === "shuai" ? "AI 搭配建议" : "怎么搭这件"}
+          </summary>
+          <p>
+            {brief.plan.reason} {brief.plan.tip}
+          </p>
+        </details>
+      )}
+      {responding && filters}
+      {inList && (
+        <p className="offer-note">
+          待购里已有「{inList.name}」　
+          <button
+            className="text-button"
+            onClick={() =>
+              compare({
+                ...inList,
+                image: inList.image?.startsWith("data:")
+                  ? inList.image
+                  : offers.find((o) => sameProduct(inList.url, productUrl(o)))
+                      ?.images[0],
+              })
+            }
+          >
+            继续上次的比较
+          </button>
+        </p>
+      )}
+      {similar && (
+        <p className="offer-note">
+          「{similar.name}」与{active.name}的
+          {similar.name.includes(active.kind) ? "款式" : "颜色"}相近。　
+          <button
+            className="text-button"
+            onClick={() => {
+              track("similar", active.id);
+              reuse(similar);
+            }}
+          >
+            用这件试搭 · ¥0
+          </button>
+        </p>
+      )}
+      {!loading && over.length > 0 && (
+        <p className="offer-note">
+          已排除 {over.length} 款参考价超过 ¥{r.budget} 的商品。
+        </p>
+      )}
       <div className="offer-line">
         <button
           className="text-button"
+          disabled={!outfit.items.length}
           onClick={() => {
             track("decide_original");
             saveOriginal();
@@ -886,18 +1418,6 @@ export function OfferPanel({
           </button>
         )}
       </div>
-      {!locked && (
-        <ShopSearch
-          request={r}
-          category={category}
-          outfit={outfit}
-          notes={notes}
-          save={save}
-          notice={notice}
-          track={() => track("search")}
-          expanded={!loading && !waiting && !offers.length}
-        />
-      )}
     </section>
   );
 }

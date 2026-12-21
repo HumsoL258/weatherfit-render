@@ -4,6 +4,7 @@ import { mkdtempSync, existsSync, unlinkSync, rmdirSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import seed from "../shared/brand-products.json" with { type: "json" };
+import jd from "../shared/offers.json" with { type: "json" };
 import { searchTaobao } from "./taobao-source.mjs";
 const location = mkdtempSync(join(tmpdir(), "wf-sources-"));
 process.env.WEATHERFIT_DATA = location;
@@ -14,13 +15,16 @@ for (const k of [
   "WEATHERFIT_OFFER_ADS",
   "WEATHERFIT_OFFER_GRANTS",
   "WEATHERFIT_OFFER_DISABLED_IDS",
+  "WEATHERFIT_PUBLIC_IMAGES_DISABLED",
 ])
   delete process.env[k];
 const { shopDb } = await import("../src/lib/shop-store.ts");
 const { catalogRows, authorizedFeed, brands } =
   await import("../src/lib/shop-sources.ts");
-const { parseShop } = await import("../src/lib/shopping.ts");
-const { sameProduct } = await import("../src/lib/product-key.ts");
+const { parseShop, productUrl } = await import("../src/lib/shopping.ts");
+const { sameProduct, productDestination } =
+  await import("../src/lib/product-key.ts");
+const { parseProductLink } = await import("../src/lib/weatherfit.ts");
 const api = existsSync(
   new URL("../src/app/api/workbench/shop-control/route.ts", import.meta.url),
 )
@@ -51,8 +55,58 @@ try {
     brands,
     brands,
   ]);
-  assert.equal(rows.length, seed.items.length);
+  const current = seed.items.filter(
+    (row) => !row.unavailable && now - Date.parse(row.checked) < 7 * 86400000,
+  );
+  assert.deepEqual(
+    rows.map((row) => row.id),
+    current.map((row) => row.id),
+  );
   assert.equal(catalogRows("web", now + 7 * 86400000).length, 0);
+  const sample = seed.items.find((row) => row.id === rows[0].id);
+  sample.unavailable = true;
+  assert(!catalogRows("web", now).some((row) => row.id === sample.id));
+  delete sample.unavailable;
+  for (const row of jd.items) {
+    const url = productUrl(row);
+    const visitor = productDestination(url);
+    assert.equal(visitor, "https://item.m.jd.com/product/" + row.sku + ".html");
+    assert.equal(productDestination(visitor), visitor);
+    assert.equal(parseProductLink(visitor)?.market, "京东");
+    assert(sameProduct(url, visitor));
+    const different = url + "?skuId=111";
+    assert.equal(productDestination(different), different);
+  }
+  for (const row of rows) {
+    assert.equal(productDestination(row.url), row.url);
+    if (row.market === "H&M") {
+      const mobile =
+        "https://m.hm.com.cn/pages/item/espier-detail?article_number=" +
+        row.sku +
+        "&language=zh";
+      assert.equal(parseProductLink(mobile)?.market, "H&M");
+      assert(sameProduct(row.url, mobile));
+      assert.equal(
+        (await (await preview(request({ link: mobile }))).json()).externalId,
+        row.id,
+      );
+    }
+  }
+  for (const bad of [
+    "https://www.jd.com/?from=pc_item&reason=403",
+    "https://pc-frequent-pro.pf.jd.com/?from=pc_item&reason=403",
+    "https://login.taobao.com/member/login.jhtml?redirect=1234",
+    "https://passport.jd.com/new/login.aspx?ReturnUrl=1234",
+    "https://m.hm.com.cn/pages/item/list?keyword=123",
+    "https://m.hm.com.cn.other.org/pages/item/espier-detail?article_number=1234567890",
+    "https://m.hm.com.cn/pages/item/espier-detail?article_number=abc",
+  ]) {
+    assert.equal(parseProductLink(bad), null);
+  }
+  assert.equal(
+    productDestination("https://item.jd.com/12345678.html"),
+    "https://item.jd.com/12345678.html",
+  );
   const first = rows[0],
     other = rows[1];
   assert.ok(sameProduct(first.url, first.url + "?utm_source=test"));
@@ -72,6 +126,24 @@ try {
     (await GET(new Request("https://example.org/?client=" + client)).json())
       .brands;
   assert.equal((await status("android")).length, rows.length);
+  const photographed = seed.items.find((row) => row.image && !row.unavailable);
+  assert(photographed);
+  const originalPhoto = photographed.image;
+  const photo = async () =>
+    (await status("web")).find((r) => r.id === photographed.id)?.image;
+  assert.equal(await photo(), originalPhoto);
+  photographed.image =
+    "https://asset.hm.com.cn.example.org/media/catalog/product/untrusted.jpg";
+  assert.equal(await photo(), undefined);
+  photographed.image = originalPhoto;
+  process.env.WEATHERFIT_PUBLIC_IMAGES_DISABLED = "1";
+  for (const c of ["web", "android"])
+    assert(!(await status(c)).some((r) => r.image));
+  assert.equal(
+    (await (await preview(request({ link: photographed.url }))).json()).image,
+    undefined,
+  );
+  delete process.env.WEATHERFIT_PUBLIC_IMAGES_DISABLED;
   assert.equal(
     (await POST(request({ type: "report", product: first.id }))).status,
     200,
@@ -98,6 +170,7 @@ try {
   const feed = (patch = {}, client = "web") =>
     authorizedFeed({ version: 1, items: [{ ...row, ...patch }] }, client, now);
   assert.equal(feed().length, 1);
+  assert.equal(feed({ image: originalPhoto })[0].image, undefined);
   assert.equal(feed({}, "android").length, 0);
   assert.equal(JSON.stringify(feed()).includes("internal-reference"), false);
   for (const patch of [

@@ -4,6 +4,8 @@ import type { Wish } from "@/lib/weatherfit";
 export type Control = {
   brands?: import("@/lib/shopping").ExternalProduct[];
   disabled: boolean;
+  liveDisabled?: boolean;
+  brandsDisabled?: boolean;
   blocked: string[];
   pilot: number;
   approved: string[];
@@ -45,6 +47,7 @@ export function useStudy(
   channel: string,
 ) {
   const [control, setControl] = useState<Control>();
+  const [reload, setReload] = useState(0);
   const [participant, setParticipant] = useState("");
   const [referrer, setReferrer] = useState("direct");
   const sent = useRef(new Set<string>());
@@ -101,7 +104,7 @@ export function useStudy(
       abort.abort();
       window.removeEventListener("focus", sync);
     };
-  }, [active, session]);
+  }, [active, session, reload]);
   const inTrial = !!(
     eligible &&
     participant &&
@@ -155,5 +158,11 @@ export function useStudy(
       track("eligible");
     }
   }, [active, origin?.session, origin?.group, origin?.channel]);
-  return { track, origin, control, arm };
+  return {
+    track,
+    origin,
+    control,
+    arm,
+    refreshSources: () => setReload((n) => n + 1),
+  };
 }
