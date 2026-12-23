@@ -4,6 +4,8 @@ import { registerHooks } from "node:module";
 import sharp from "sharp";
 registerHooks({
   resolve(specifier, context, next) {
+    if (specifier === "@/lib/try-on-body" || specifier === "./weatherfit")
+      return next(new URL("../src/lib/" + specifier.split("/").at(-1) + ".ts", import.meta.url).href, context);
     if (specifier === "@/lib/wish-fitting")
       return next(
         new URL("../src/lib/wish-fitting.ts", import.meta.url).href,
@@ -404,6 +406,45 @@ const denied = await run(mixed, client);
 assert.equal(denied.status, 502);
 assert.doesNotMatch((await denied.json()).error, /private-test-name|Signature|https:/);
 console.log("Outfit validation, privacy, ordered reference board and text-only combinations passed");
+
+const { bodyProfile } = await import("../src/lib/try-on-body.ts");
+const { POST: personalized } = await import(route.href + "?body");
+assert.equal((await GET().json()).bodyProfileVersion, 1);
+assert.equal(bodyProfile({weight: NaN, chest: -8}), undefined);
+assert.deepEqual(bodyProfile({waist: 106}), {waist: "full"});
+const profile = bodyProfile({height:162,weight:94,shoulder:44,chest:118,waist:108,hips:122});
+assert.deepEqual(profile, {
+  stature: "medium", volume: "veryFull", shoulders: "broad", chest: "full",
+  waist: "full", hips: "full", balance: "even", taper: "straight",
+});
+const profileJSON = JSON.stringify(profile);
+const single = {mode:"views", person:fixture, garment:product};
+let bodyCalls = 0;
+global.fetch = async (_, {body}) => {
+  bodyCalls++;
+  const prompt = body.get("prompt");
+  assert.match(prompt, /plus-size/);
+  assert.match(prompt, /rounded abdomen/);
+  assert.match(prompt, /wide upper back/);
+  assert.doesNotMatch(prompt, /Preserve identity, proportions|162|118|108|122/);
+  assert.equal(body.has("bodyProfile"), false);
+  return Response.json({data:[{b64_json:png.toString("base64")}]});
+};
+for (const bad of ["", "[]", "{}", "null", '{"height":175}', '{"waist":98}',
+  '{"volume":"light","volume":"full"}', '{"shoulders":"arbitrary prompt"}',
+  '{"__proto__":"full"}', '{"waist":"constructor"}', "{}".repeat(300), fixture]) {
+  assert.equal((await personalized(await requestFor({...single, bodyProfile:bad}))).status,400);
+}
+assert.equal((await personalized(await requestFor({...single, measurements:"{}"}))).status,400);
+assert.equal((await personalized(await requestFor([...Object.entries(single),
+  ["bodyProfile",profileJSON], ["bodyProfile",profileJSON]]))).status,400);
+assert.equal(bodyCalls,0);
+for (const base of [single, estimate, mixed, {mode:"portrait", views:fixture, style:"户外"}]) {
+  const response=await personalized(await requestFor({...base,bodyProfile:profileJSON}));
+  assert.equal(response.status,200);
+}
+assert.equal(bodyCalls,4);
+console.log("Body cues validated for photo, estimate, outfit and portrait without raw measurements");
 
 // Isolate the quota clock from the API examples above. A concurrent pair on
 // the final credit must result in exactly one call to the provider.
